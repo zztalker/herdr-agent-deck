@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -500,4 +500,29 @@ test("a folded section (FYI, ACKs) unrolls while a search matches cards in it", 
   assert.deepEqual(folded("FYI", true, true, 1), { show: true, label: "FYI (1): matches your search", locked: true });
   // a search with no match in it: nothing to unroll
   assert.deepEqual(folded("FYI", false, true, 0), { show: false, label: "FYI (0)", locked: false });
+});
+
+test("search ignores case, whoever lowercases the words", () => {
+  const card = { id: "INF-4", text: "Runner #807 Capacity", tasks: ["infra"] };
+  for (const w of [["inf-4"], ["INF-4"], ["Inf-4"], ["CAPACITY"], ["runner", "#807"]]) assert.equal(matches(w, card), true, w.join(" "));
+  assert.equal(matches(["INF-5"], card), false);
+});
+
+test("OK takes two presses: the first asks, the second sends; another OK or Cancel starts over", () => {
+  assert.deepEqual(okPress(null, "B1"), { confirm: "B1", run: false });
+  assert.deepEqual(okPress("B1", "B1"), { confirm: null, run: true });
+  assert.deepEqual(okPress("B2", "B1"), { confirm: "B1", run: false }, "a pending OK for another answer doesn't count");
+});
+
+test("Send runs only with something to send", () => {
+  assert.deepEqual(sendArgs("On review|INF-4", "  how many VMs?  ", false), ["answer", "On review|INF-4", "how many VMs?"]);
+  assert.deepEqual(sendArgs("On review|INF-4", "   ", true), ["answer", "On review|INF-4"], "the saved drafts go");
+  assert.equal(sendArgs("On review|INF-4", "  ", false), null, "nothing typed, no drafts: nothing to send");
+});
+
+test("Esc closes an open Block box or a pending OK before the board", () => {
+  assert.equal(escapeStep({ blockFor: "CS-5" }), "block");
+  assert.equal(escapeStep({ okConfirm: "B1" }), "ok");
+  assert.equal(escapeStep({ okConfirm: "B1", query: "x" }), "ok");
+  assert.equal(escapeStep({ edit: { key: "k" }, blockFor: "CS-5" }), "edit");
 });

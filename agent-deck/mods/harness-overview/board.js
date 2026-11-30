@@ -59,7 +59,7 @@ export function columns(data, keep = () => true) {
   };
 }
 
-// Every typed word appears somewhere in the card.
+// Every typed word appears somewhere in the card, in any case.
 export function matches(words, x) {
   if (!words.length) return true;
   const text = [x.id, x.group, x.text, x.task, x.title, x.state, x.last, x.goal, x.sent, x.address, x.question,
@@ -67,7 +67,7 @@ export function matches(words, x) {
     ...(x.tasks ?? []), ...(x.sessions ?? []).map((s) => s.address),
     ...(x.entries ?? []).flatMap((e) => [e.name, e.quote, ...(e.questions ?? []), ...(e.answers ?? []).map((a) => a.body)])]
     .filter(Boolean).join(" ").toLowerCase();
-  return words.every((w) => text.includes(w));
+  return words.every((w) => text.includes(w.toLowerCase()));
 }
 
 // --- links in card text ------------------------------------------------------------------
@@ -342,6 +342,8 @@ export function escapeStep(s) {
   if (s.taskMenu) return "taskMenu";
   if (s.showDrafts) return s.draftEdit ? "draftEdit" : "drafts";
   if (s.edit) return "edit";
+  if (s.blockFor) return "block";
+  if (s.okConfirm) return "ok";
   if (s.query) return "query";
   return "close";
 }
@@ -429,4 +431,19 @@ export function detailMarkdown(d) {
 export function folded(name, open, searching, n) {
   if (searching && n > 0) return { show: true, label: `${name} (${n}): matches your search`, locked: true };
   return { show: open, label: open ? `Hide ${name} (${n})` : `${name} (${n})`, locked: false };
+}
+
+// --- OK and Send --------------------------------------------------------------------------
+
+// OK accepts an answer and closes its thread, so it takes two presses: the first asks (confirm: the
+// answer's key), the second on the same answer runs it. `pending`: the key of the OK waiting to be confirmed.
+export function okPress(pending, key) {
+  return pending === key ? { confirm: null, run: true } : { confirm: key, run: false };
+}
+
+// What Send runs: the card's saved drafts plus the typed text; null when there is nothing to send.
+export function sendArgs(key, text, hasDrafts) {
+  const t = (text ?? "").trim();
+  if (!t && !hasDrafts) return null;
+  return ["answer", key, ...(t ? [t] : [])];
 }

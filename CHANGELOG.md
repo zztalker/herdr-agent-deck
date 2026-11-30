@@ -4,6 +4,14 @@ What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
 ## 2026-11-30
 
+### Changed
+- **Harness board, OK asks once more:** OK accepts an answer and closes its thread, so the first press turns it into **Accept answer?** with **Cancel**, and only the second press sends it. An OK had gone out on INF-4 when Send was meant. Esc cancels it. Test: `okPress` in `board.test.mjs`.
+- **Harness board, search ignores case** inside `matches` as well, not only because the page lowercases what you type. Test in `board.test.mjs`.
+
+### Fixed
+- **Harness board, Send with nothing to send** says "Nothing to send" instead of doing nothing. Test: `sendArgs` in `board.test.mjs`.
+- **Harness board, Esc** closes an open Block box first; it used to close the whole board. Test: `escapeStep` in `board.test.mjs`.
+
 ### Added
 - **Harness board, search unrolls FYI and ACKs:** while the search box matches cards behind the FYI or ACKs toggle, they show, and the toggle reads "FYI (N): matches your search" (it can't hide them until you clear the search). Test: `folded` in `board.test.mjs`.
 - **Harness board, Details:** a **Details** button on every subtask card (In progress, Blocked, Needs you, Reviews, FYI) and on Questions entries named by a subtask opens everything about it in the reader: its fields (its agent as a session link), every message newest first, its history and its result files. It shows nothing from the agent's live session, which may be on another subtask by now. It runs the script's new `detail ID` when pressed; a result file opens in the reader, with **Back to details**. Tests: `subtaskId`, `resultIndex`, `detailMarkdown` in `board.test.mjs`.

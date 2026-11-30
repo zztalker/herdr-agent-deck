@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -66,6 +66,7 @@ export default class HarnessOverview extends View {
     this.message = null; // {task}: the Message dialog, a note to the manager
     this.messageText = TextareaState.new({ placeholder: "Your message to the manager…", rows: 6 });
     this.blockFor = null; // the subtask ID whose Block box is open
+    this.okConfirm = null; // the answer whose OK waits for its second press (okPress)
     this.blockText = TextareaState.new({ placeholder: "What does it wait for? (a build, a team, a ticket…)", rows: 2 });
     if (checking()) return;
     this.load(cx);
@@ -145,7 +146,8 @@ export default class HarnessOverview extends View {
     else if (step === "draftEdit") this.draftEdit = null;
     else if (step === "drafts") this.showDrafts = false;
     else if (step === "edit") this.edit = null;
-    else if (this.blockFor) this.blockFor = null;
+    else if (step === "block") this.blockFor = null;
+    else if (step === "ok") this.okConfirm = null;
     else if (step === "query") { this.query = ""; this.input.set_value(""); }
     // The answer box or filter had the keyboard; give it back to the page so Esc keeps working.
     this.focus.focus();
@@ -345,9 +347,9 @@ export default class HarnessOverview extends View {
       .child(Textarea.new(this.answer).w_full().text_size(12).rounded(6).border(1).border_color(t.accent).bg(t.chrome).p(6))
       .child(h_flex().gap(6).items_center()
         .child(this.btn(t, `ed-send-${key}`, busy ? "Sending…" : "Send", (cx) => {
-          const text = this.answer.value();
-          if (!text.trim() && !hasDrafts) return;
-          this.act(key, ["answer", key, ...(text.trim() ? [text] : [])], cx, (r) => `Sent to the manager${r.pinged ? "" : " (not pinged: it is busy with a dialog)"}`);
+          const args = sendArgs(key, this.answer.value(), hasDrafts);
+          if (!args) return notify({ title: "Nothing to send", body: "Type your answer first", level: "warning", timeout: 4000 });
+          this.act(key, args, cx, (r) => `Sent to the manager${r.pinged ? "" : " (not pinged: it is busy with a dialog)"}`);
         }, { primary: true, disabled: Boolean(this.busy), tip: "Send now, with this card's saved drafts" }))
         .child(this.btn(t, `ed-save-${key}`, "Save draft", (cx) => {
           const text = this.answer.value();
@@ -363,9 +365,7 @@ export default class HarnessOverview extends View {
     const editing = this.editingOnCard(i.qkey);
     const head = cardTitle(i);
     // OK on a card that holds an answered thread (the script folds it in and gives its batch as `ok`).
-    const okBtn = (t, pre, done = () => {}) => (i.ok && qs === "answered" ? [this.btn(t, `${pre}-ok`, this.busy === `ok-${i.ok}` ? "…" : "OK", (cx) => {
-      this.act(`ok-${i.ok}`, ["ok", i.ok], cx, () => "Answer accepted"); done(cx);
-    }, { primary: true, disabled: Boolean(this.busy), tip: "Tell the manager the answer is OK" })] : []);
+    const okBtn = (t, pre, done = () => {}) => (i.ok && qs === "answered" ? this.okButtons(t, pre, i.ok, done) : []);
     const acts = { ask: { key: i.qkey, label: "Answer", title: head }, extra: (t) => okBtn(t, "rd-it", (cx) => { this.closeReader(); cx.notify(); }) };
     const qs = i.question;
     const extra = (i.links ?? []).filter((u) => !(i.text ?? "").includes(u));
@@ -485,14 +485,29 @@ export default class HarnessOverview extends View {
 
   // A batch's own buttons: ACK / Un-ACK and OK. `pre`: id prefix (the reader has its own copies);
   // `done`: runs after ACK, Un-ACK or OK (the reader closes, since the batch moves).
+  // OK on an answer (`sent`: its thread): two presses (okPress). The first turns it into
+  // "Accept answer?" + Cancel; the second runs `ok SENT`, which closes the thread for good.
+  okButtons(t, pre, sent, done = () => {}) {
+    const press = (cx) => {
+      const p = okPress(this.okConfirm, sent);
+      this.okConfirm = p.confirm;
+      if (p.run) { this.act(`ok-${sent}`, ["ok", sent], cx, () => "Answer accepted"); done(cx); } else cx.notify();
+    };
+    if (this.okConfirm !== sent) {
+      return [this.btn(t, `${pre}-ok`, this.busy === `ok-${sent}` ? "…" : "OK", press,
+        { primary: true, disabled: Boolean(this.busy), tip: "Accept the answer (asks once more): the manager closes the thread" })];
+    }
+    return [this.btn(t, `${pre}-ok-no`, "Cancel", (cx) => { this.okConfirm = null; cx.notify(); }),
+      this.btn(t, `${pre}-ok-yes`, "Accept answer?", press,
+        { primary: true, disabled: Boolean(this.busy), tip: "Yes: tell the manager the answer is OK; its thread closes" })];
+  }
+
   batchButtons(t, b, acked, pre, done = () => {}) {
     return [
       ...(b.status === "answered" && !acked ? [this.btn(t, `${pre}-ack`, "ACK", (cx) => { this.setAck(b, true, cx); done(cx); },
         { tip: "Read, nothing to send: hide it under ACKs. The manager isn't told; a new answer brings it back" })] : []),
       ...(acked ? [this.btn(t, `${pre}-unack`, "Un-ACK", (cx) => { this.setAck(b, false, cx); done(cx); }, { tip: "Back to the open questions" })] : []),
-      ...(b.status === "answered" ? [this.btn(t, `${pre}-ok`, this.busy === `ok-${b.sent}` ? "…" : "OK", (cx) => {
-        this.act(`ok-${b.sent}`, ["ok", b.sent], cx, () => "Answer accepted"); done(cx);
-      }, { primary: true, disabled: Boolean(this.busy), tip: "Tell the manager the answer is OK" })] : []),
+      ...(b.status === "answered" ? this.okButtons(t, pre, b.sent, done) : []),
     ];
   }
 
