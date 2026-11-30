@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -268,7 +268,7 @@ export default class HarnessOverview extends View {
 
   detailsBtn(t, id, sid) {
     return this.btn(t, `${id}-details`, "Details", (cx) => this.details(sid, cx),
-      { tip: "Everything about this subtask: its fields, session, messages, history and result files" });
+      { tip: "Everything about this subtask: its fields, messages, history and result files" });
   }
 
   openReader(title, md, acts, cx) {
@@ -773,21 +773,25 @@ export default class HarnessOverview extends View {
       .child(div().px(2).text_size(11).font_semibold().text_color(t.dim).child(`Asked or answered by you, waiting on the harness ${c.asked.length}`))
       .children(c.asked.map((i) => this.card(t, i)))];
     const acks = splitAcks(c.answered, this.acks);
-    const ackToggle = this.btn(t, "acks", this.showAcks ? `Hide ACKs (${acks.acked.length})` : `ACKs (${acks.acked.length})`, (cx) => { this.showAcks = !this.showAcks; cx.notify(); },
-      { tip: "Answers you ACKed: read, nothing sent" });
-    const fyiToggle = this.btn(t, "fyi", this.showFyi ? `Hide FYI (${c.fyi.length})` : `FYI (${c.fyi.length})`, (cx) => { this.showFyi = !this.showFyi; cx.notify(); });
+    // FYI and ACKs fold away; a search that matches cards in them unrolls them (folded).
+    const ackFold = folded("ACKs", this.showAcks, words.length > 0, acks.acked.length);
+    const fyiFold = folded("FYI", this.showFyi, words.length > 0, c.fyi.length);
+    const ackToggle = this.btn(t, "acks", ackFold.label, (cx) => { this.showAcks = !this.showAcks; cx.notify(); },
+      { disabled: ackFold.locked, tip: ackFold.locked ? "Shown while your search matches them" : "Answers you ACKed: read, nothing sent" });
+    const fyiToggle = this.btn(t, "fyi", fyiFold.label, (cx) => { this.showFyi = !this.showFyi; cx.notify(); },
+      { disabled: fyiFold.locked, tip: fyiFold.locked ? "Shown while your search matches them" : undefined });
 
     return root.child(h_flex().id("body").flex_1().min_h(0).p(12).gap(10).items_stretch()
       .child(this.column(t, "needs", "Needs you", c.needs.length, t.blocked, c.needs.map((i) => this.card(t, i))))
       .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, c.reviews.map((i) => this.card(t, i))))
       .child(this.column(t, "progress", "In progress", c.tasks.length + c.asked.length, t.ansi2 ?? t.accent,
-        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(this.showFyi ? c.fyi.map((i) => this.card(t, i)) : [])]))
+        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? c.fyi.map((i) => this.card(t, i)) : [])]))
       .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
         { empty: "Nothing blocked" }))
       .child(this.column(t, "questions", "Questions", acks.open.length + c.waiting.length, t.done,
         [...acks.open.map((b) => this.batchCard(t, b, known)), ...c.waiting.map((b) => this.batchCard(t, b, known)),
           ...(acks.acked.length ? [...(acks.open.length + c.waiting.length ? [] : [div().p(4).text_size(12).text_color(t.dim).child("No open questions")]),
-            h_flex().id("acks-row").child(ackToggle), ...(this.showAcks ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])],
+            h_flex().id("acks-row").child(ackToggle), ...(ackFold.show ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])],
         { empty: "No open questions" })))
       .when(this.showDrafts, (el) => el.child(this.draftsDialog(t, d)))
       .when(Boolean(this.message), (el) => el.child(this.messageDialog(t, d)))

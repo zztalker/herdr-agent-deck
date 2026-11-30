@@ -423,3 +423,10 @@ export function detailMarkdown(d) {
   if (!d?.md) return `**Could not read it:** ${d?.error ?? "no answer"}`;
   return linkify(d.md, (d.sessions ?? []).map((address) => ({ address })));
 }
+
+// A section behind a toggle (FYI, ACKs): shown when opened, and while a search matches cards in it
+// (then the toggle can't hide them: clear the search for that).
+export function folded(name, open, searching, n) {
+  if (searching && n > 0) return { show: true, label: `${name} (${n}): matches your search`, locked: true };
+  return { show: open, label: open ? `Hide ${name} (${n})` : `${name} (${n})`, locked: false };
+}

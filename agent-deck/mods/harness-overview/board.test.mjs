@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -490,4 +490,14 @@ test("Details: which names are subtask IDs, result links, and the reader's text"
   assert.match(md, /\[ai-ws\/t1j\]\(session:ai-ws\/t1j\)/);
   assert.match(md, /\(https:\/\/x\/y\)/);
   assert.equal(detailMarkdown({ ok: false, error: "unknown subtask CS-9" }), "**Could not read it:** unknown subtask CS-9");
+});
+
+test("a folded section (FYI, ACKs) unrolls while a search matches cards in it", () => {
+  assert.deepEqual(folded("FYI", false, false, 3), { show: false, label: "FYI (3)", locked: false });
+  assert.deepEqual(folded("FYI", true, false, 3), { show: true, label: "Hide FYI (3)", locked: false });
+  // searching: its matches show, whatever the toggle says, and the toggle can't hide them
+  assert.deepEqual(folded("FYI", false, true, 1), { show: true, label: "FYI (1): matches your search", locked: true });
+  assert.deepEqual(folded("FYI", true, true, 1), { show: true, label: "FYI (1): matches your search", locked: true });
+  // a search with no match in it: nothing to unroll
+  assert.deepEqual(folded("FYI", false, true, 0), { show: false, label: "FYI (0)", locked: false });
 });

@@ -49,7 +49,7 @@ Only `ok` is required; a missing part shows as empty. `manager` and `commit` are
 | --- | --- |
 | `Urgent`, then `Decide` | **Needs you** (Urgent cards get a red border) |
 | `Ready to merge`, then `On review` | **Reviews** |
-| `FYI` | **In progress**, behind the FYI toggle |
+| `FYI` | **In progress**, behind the FYI toggle (a search that matches FYI cards shows them) |
 | anything else | not shown |
 
 A Needs-you or Reviews card with a `question` status other than `answered` (you asked about it, or sent your OK) waits on the harness, not on you: it shows under **In progress**, "Asked or answered by you, waiting on the harness", until the script drops it or changes its status. An `answered` card stays in its column: the answer is yours to read.
@@ -85,7 +85,7 @@ The filter box matches every word against ids, groups, text, tasks, sessions and
 
 **Esc** closes the innermost thing open: an answer box in the reader, the reader, the Message dialog, the Task menu, the Drafts dialog (its edit box first), the answer box, the filter, and only then the board.
 
-**ACK** on an answered batch means you read it and need nothing more, and tells nobody: unlike **OK**, it runs no command. The batch moves behind an `ACKs (N)` toggle at the foot of Questions (like FYI), where **Un-ACK** brings it back. The page keeps the ACKs itself (its local storage, this computer only), by batch and its number of answers, so a new answer on an ACKed batch shows it again.
+**ACK** on an answered batch means you read it and need nothing more, and tells nobody: unlike **OK**, it runs no command. The batch moves behind an `ACKs (N)` toggle at the foot of Questions (like FYI), where **Un-ACK** brings it back. A search that matches ACKed batches shows them. The page keeps the ACKs itself (its local storage, this computer only), by batch and its number of answers, so a new answer on an ACKed batch shows it again.
 
 **Drafts dialog** (the `Drafts (N)` button): every draft by card, with ✎ (edit), ✕, `Send this card` per card and `Send all`.
 
