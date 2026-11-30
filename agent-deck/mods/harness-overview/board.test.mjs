@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -448,4 +448,33 @@ test("menuHeight: the rows' own height, up to the cap; the rest scrolls", () => 
   assert.equal(menuHeight(1), 26 + 10);
   assert.equal(menuHeight(40), 480, "many tasks: capped, scrolls");
   assert.equal(menuHeight(40, 300), 300);
+});
+
+// --- Blocked column ----------------------------------------------------------------------
+
+test("blocked subtasks are their own column, oldest block first, and leave In progress", () => {
+  const data = { tasks: [
+    { id: "CS-1", column: "Active" },
+    { id: "CS-2", column: "Blocked", block: { reason: "CIS team", since: "2026-11-24 14:40 UTC", by: "user" } },
+    { id: "CS-3", column: "Blocked", block: { reason: "CLBS build", since: "2026-11-24 10:00 UTC", by: "agent" } },
+  ] };
+  const c = columns(data);
+  assert.deepEqual(c.parked.map((x) => x.id), ["CS-3", "CS-2"]);
+  assert.deepEqual(c.tasks.map((x) => x.id), ["CS-1"]);
+  assert.deepEqual(columns(data, (x) => x.id === "CS-2").parked.map((x) => x.id), ["CS-2"], "the filter applies");
+  assert.deepEqual(columns({}).parked, []);
+});
+
+test("Block sends what it waits for; Unblock sends the ID alone", () => {
+  assert.deepEqual(blockArgs("CS-5", "  CLBS build  "), ["block", "CS-5", "CLBS build"]);
+  assert.equal(blockArgs("CS-5", "   "), null, "a block needs a reason");
+  assert.deepEqual(blockArgs("CS-5", null), ["unblock", "CS-5"]);
+});
+
+test("a Blocked card says what it waits for, who blocked it, and what is pending", () => {
+  assert.equal(blockLine({ reason: "CIS team", by: "user" }), "waits for: CIS team");
+  assert.equal(blockLine({ reason: "CLBS build", by: "agent" }), "waits for: CLBS build (its agent blocked it)");
+  assert.equal(blockLine({ reason: "x", by: "user", pending: "block" }), "waits for: x · block sent, the manager applies it");
+  assert.equal(blockLine({ reason: "x", by: "user", pending: "unblock" }), "waits for: x · unblock sent, the manager applies it");
+  assert.equal(blockLine({ reason: "", by: "agent" }), "waits for: (not said) (its agent blocked it)");
 });

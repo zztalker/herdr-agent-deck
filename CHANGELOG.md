@@ -2,6 +2,11 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-11-30
+
+### Added
+- **Harness board, Blocked column:** park a subtask that waits for something. **Block** on a task card, or on a Needs-you or Reviews card, asks what it waits for and runs `block ID REASON`. The card goes to a new **Blocked** column (between In progress and Questions), which shows what it waits for and since when. **Unblock** there runs `unblock ID`. The strip of sessions stuck on a dialog is now called **Sessions on a dialog**, so the two aren't confused. Tests: `columns` (`parked`), `blockArgs`, `blockLine` in `board.test.mjs`.
+
 ## 2026-11-23
 
 ### Changed

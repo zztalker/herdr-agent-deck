@@ -15,7 +15,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -64,6 +64,8 @@ export default class HarnessOverview extends View {
     this.answer = TextareaState.new({ placeholder: "Your answer or question…", rows: 4 });
     this.message = null; // {task}: the Message dialog, a note to the manager
     this.messageText = TextareaState.new({ placeholder: "Your message to the manager…", rows: 6 });
+    this.blockFor = null; // the subtask ID whose Block box is open
+    this.blockText = TextareaState.new({ placeholder: "What does it wait for? (a build, a team, a ticket…)", rows: 2 });
     if (checking()) return;
     this.load(cx);
     // `harness-overview.drafts` opens the Drafts dialog, `.message` the Message dialog, `.refresh` rereads, `.task <name>` / `.task`
@@ -142,6 +144,7 @@ export default class HarnessOverview extends View {
     else if (step === "draftEdit") this.draftEdit = null;
     else if (step === "drafts") this.showDrafts = false;
     else if (step === "edit") this.edit = null;
+    else if (this.blockFor) this.blockFor = null;
     else if (step === "query") { this.query = ""; this.input.set_value(""); }
     // The answer box or filter had the keyboard; give it back to the page so Esc keeps working.
     this.focus.focus();
@@ -353,7 +356,8 @@ export default class HarnessOverview extends View {
       .when(i.draft.length > 0, (el) => el.child(this.drafts(t, id, i.draft)))
       .child(editing ? this.editor(t, i.qkey, i.draft.length > 0)
         : h_flex().gap(6).child(this.btn(t, `${id}-ans`, i.draft.length ? "Answer / send drafts" : "Answer", (cx) => this.openEditor(i.qkey, head, cx), { disabled: Boolean(this.busy) }))
-          .child(div().flex_1()).children(okBtn(t, id)));
+          .child(div().flex_1()).children(okBtn(t, id)))
+      .when(Boolean(i.id) && i.column !== "FYI", (el) => el.child(this.blockRow(t, id, i.id)));
   }
 
   // Saved drafts under `key`, then the answer box or the button that opens it (Ask / Answer…).
@@ -364,6 +368,48 @@ export default class HarnessOverview extends View {
       .child(this.editingOnCard(key) ? this.editor(t, key, notes.length > 0)
         : h_flex().gap(6).child(this.btn(t, `${id}-askbtn`, notes.length ? `${label} / send drafts` : label, (cx) => this.openEditor(key, title, cx),
           { disabled: Boolean(this.busy), tip: "Ask the manager about this; your text goes with its context" })));
+  }
+
+  // Block on a card: opens a box for what it waits for, then `block ID REASON` (the card moves to Blocked).
+  blockRow(t, id, sid) {
+    if (!sid) return div();
+    if (this.blockFor !== sid) {
+      return h_flex().gap(6).child(div().flex_1()).child(this.btn(t, `${id}-block`, "Block", (cx) => {
+        this.blockFor = sid; this.blockText.set_value(""); this.blockText.focus(); cx.notify();
+      }, { disabled: Boolean(this.busy), tip: "Park it in Blocked: it waits for something; the manager pauses its agent" }));
+    }
+    const busy = this.busy === `block-${sid}`;
+    return v_flex().id(`${id}-blockbox`).gap(6).pt(4)
+      .child(Textarea.new(this.blockText).w_full().text_size(12).rounded(6).border(1).border_color(t.accent).bg(t.chrome).p(6))
+      .child(h_flex().gap(6).items_center()
+        .child(this.btn(t, `${id}-block-go`, busy ? "Blocking…" : "Block", (cx) => {
+          const args = blockArgs(sid, this.blockText.value());
+          if (!args) return;
+          this.blockFor = null;
+          this.act(`block-${sid}`, args, cx, (r) => `[${sid}] blocked${r.pinged ? "" : " (manager not pinged: it is busy with a dialog)"}`);
+        }, { primary: true, disabled: Boolean(this.busy), tip: "Send it to the manager now" }))
+        .child(this.btn(t, `${id}-block-cancel`, "Cancel", (cx) => { this.blockFor = null; cx.notify(); })));
+  }
+
+  // A Blocked card: what it waits for, since when, its agent; Unblock sends it back to work.
+  parkedCard(t, x) {
+    const id = `pk-${taskLabel(x)}`;
+    const b = x.block ?? {};
+    const acts = { ask: { key: taskKey(x), label: "Ask", title: taskLabel(x) } };
+    const color = t.ansi3 ?? t.blocked;
+    return v_flex().id(id).flex_none().w_full().px(10).py(8).gap(5).rounded(8).bg(t.surface).border(1).border_color(color)
+      .child(h_flex().gap(6).items_center().min_w(0)
+        .child(div().flex_none().font_semibold().text_size(12).text_color(t.foreground).child(taskLabel(x)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(x.title ?? ""))
+        .when(Boolean(b.since), (el) => el.child(this.chip(t, `${id}-since`, b.since, t.dim))))
+      .child(div().text_size(12).font_semibold().text_color(color).whitespace_normal().child(blockLine(b)))
+      .when(Boolean(x.last), (el) => el.child(this.body(t, `${id}-last`, `last: ${x.last}`, x.sessions, 11.5, `${taskLabel(x)} · last`, null, { acts })))
+      .when(x.sessions.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4).children(x.sessions.map((s) => this.sessionChip(t, `${id}-s-${s.address}`, s)))))
+      .child(h_flex().gap(6).items_center()
+        .child(this.btn(t, `${id}-unblock`, this.busy === `unblock-${x.id}` ? "…" : "Unblock", (cx) => {
+          this.act(`unblock-${x.id}`, blockArgs(x.id, null), cx, (r) => `[${x.id}] unblock sent${r.pinged ? "" : " (manager not pinged: it is busy with a dialog)"}`);
+        }, { primary: true, disabled: Boolean(this.busy) || b.pending === "unblock", tip: "It no longer waits: the manager resumes its agent" })))
+      .child(this.askRow(t, id, taskKey(x), "Ask", taskLabel(x)));
   }
 
   taskCard(t, x) {
@@ -378,7 +424,8 @@ export default class HarnessOverview extends View {
       .child(this.body(t, `${id}-state`, x.state, x.sessions, 11.5, taskLabel(x), null, { acts }))
       .when(Boolean(x.last), (el) => el.child(this.body(t, `${id}-last`, `last: ${x.last}`, x.sessions, 12, `${taskLabel(x)} · last`, null, { acts })))
       .when(x.sessions.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4).children(x.sessions.map((s) => this.sessionChip(t, `${id}-s-${s.address}`, s)))))
-      .child(this.askRow(t, id, taskKey(x), "Ask", taskLabel(x)));
+      .child(this.askRow(t, id, taskKey(x), "Ask", taskLabel(x)))
+      .child(this.blockRow(t, id, x.id));
   }
 
   // A card's title: a link reads as people name it (app!183) and opens on click; the full name on hover.
@@ -598,9 +645,9 @@ export default class HarnessOverview extends View {
       .child(line('Optional "on": a machine to run the command on. Edits are read the next time the page opens or refreshes.'))
       .child(div().pt(6).text_size(13).font_semibold().text_color(t.foreground).child("What the script delivers"))
       .child(line("`<command> json` prints one JSON object (exit 0) with:"))
-      .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Closed", sessions, last }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note] }'))
+      .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Blocked" | "Closed", sessions, last, block?: {reason, since, by, pending} }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note] }'))
       .child(line('card: { qkey, id, column, group, text (markdown), age, due, rec, tasks: [..], sessions: [{address, status}], links: [url], question, draft: [{nid, text}] }'))
-      .child(line('The buttons run `<command> answer KEY [TEXT]` (send now), `draft add KEY TEXT`, `draft edit NID TEXT`, `draft del NID`, `send` (every draft), `ok SENT` and `tell TEXT` (the Message button), each printing { "ok": true | false, "error": … }.'))
+      .child(line('The buttons run `<command> answer KEY [TEXT]` (send now), `draft add KEY TEXT`, `draft edit NID TEXT`, `draft del NID`, `send` (every draft), `ok SENT`, `tell TEXT` (the Message button), `block ID REASON` and `unblock ID`, each printing { "ok": true | false, "error": … }.'))
       .child(line(`Full description: ${appHome()}/mods/harness-overview/README.md`)));
   }
 
@@ -652,7 +699,7 @@ export default class HarnessOverview extends View {
     if (!d) return root.child(div().p(24).text_color(t.dim).child(this.loading || this.config === undefined ? "Reading the harness…" : "No data"));
 
     const blockedRow = blockedHere.length === 0 ? [] : [v_flex().id("blocked").flex_none().gap(8).px(8).py(6).rounded(8).border(1).border_color(t.blocked).bg(t.blocked + "14")
-      .child(div().text_size(11).font_semibold().text_color(t.blocked).child(`Blocked sessions ${blockedHere.length}`))
+      .child(div().text_size(11).font_semibold().text_color(t.blocked).child(`Sessions on a dialog ${blockedHere.length}`))
       .children(blockedHere.map((b) => {
         const key = sessionKey(b);
         const open = this.editingOnCard(key);
@@ -696,6 +743,8 @@ export default class HarnessOverview extends View {
       .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, c.reviews.map((i) => this.card(t, i))))
       .child(this.column(t, "progress", "In progress", c.tasks.length + c.asked.length, t.ansi2 ?? t.accent,
         [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(this.showFyi ? c.fyi.map((i) => this.card(t, i)) : [])]))
+      .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
+        { empty: "Nothing blocked" }))
       .child(this.column(t, "questions", "Questions", acks.open.length + c.waiting.length, t.done,
         [...acks.open.map((b) => this.batchCard(t, b, known)), ...c.waiting.map((b) => this.batchCard(t, b, known)),
           ...(acks.acked.length ? [...(acks.open.length + c.waiting.length ? [] : [div().p(4).text_size(12).text_color(t.dim).child("No open questions")]),

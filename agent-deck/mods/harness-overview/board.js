@@ -50,6 +50,9 @@ export function columns(data, keep = () => true) {
     reviews: reviews.filter((i) => !waits(i)),
     fyi: items(["FYI"]),
     tasks,
+    // Subtasks you (or their agent) parked: they wait for something; oldest block first.
+    parked: (data?.tasks ?? []).filter((x) => x.column === "Blocked").filter(keep)
+      .sort((a, b) => (a.block?.since ?? "").localeCompare(b.block?.since ?? "")),
     blocked: data?.blocked ?? [],
     answered: batches.filter((b) => b.status === "answered"),
     waiting: batches.filter((b) => b.status === "waiting" || b.status === "ok-sent"),
@@ -384,4 +387,20 @@ export function keepAcks(acks, batches) {
 export const MENU_ROW = 26;
 export function menuHeight(rows, cap = 480) {
   return Math.min(rows * MENU_ROW + Math.max(rows - 1, 0) + 8 + 2, cap);
+}
+
+// --- Block / Unblock ---------------------------------------------------------------------
+
+// The command a Block (reason: what it waits for) or Unblock (reason null) runs; null: nothing to send.
+export function blockArgs(id, reason) {
+  if (reason === null || reason === undefined) return ["unblock", id];
+  const r = reason.trim();
+  return r ? ["block", id, r] : null;
+}
+
+// A Blocked card's line: what it waits for, and whether your Block / Unblock still waits on the manager.
+export function blockLine(b) {
+  const who = b?.by === "agent" ? " (its agent blocked it)" : "";
+  const pending = b?.pending ? ` · ${b.pending} sent, the manager applies it` : "";
+  return `waits for: ${b?.reason || "(not said)"}${who}${pending}`;
 }
