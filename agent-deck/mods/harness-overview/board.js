@@ -404,3 +404,22 @@ export function blockLine(b) {
   const pending = b?.pending ? ` · ${b.pending} sent, the manager applies it` : "";
   return `waits for: ${b?.reason || "(not said)"}${who}${pending}`;
 }
+
+// --- Details --------------------------------------------------------------------------------
+
+// A name that is a subtask ID (CS-17, ER-1/!88), so it has Details; else null.
+export function subtaskId(name) {
+  return typeof name === "string" && /^[A-Z][A-Za-z0-9-]*(\/!\d+)?$/.test(name) ? name : null;
+}
+
+// `result:<n>` in the Details text: the n-th result file; else null.
+export function resultIndex(url) {
+  const m = /^result:(\d+)$/.exec(url ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+// The reader's text for `detail ID`'s answer: its markdown with the agent's session as a link, or the error.
+export function detailMarkdown(d) {
+  if (!d?.md) return `**Could not read it:** ${d?.error ?? "no answer"}`;
+  return linkify(d.md, (d.sessions ?? []).map((address) => ({ address })));
+}

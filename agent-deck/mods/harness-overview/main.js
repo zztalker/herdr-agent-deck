@@ -8,14 +8,15 @@
 //   { "command": "python3 ~/path/to/board.py", "every": 120 }
 // optional "on": a machine to run it on. Without it the page says so and runs nothing.
 // It is run as `<command> json` every `every` seconds while the page is open and after each action;
-// the buttons run `answer KEY [TEXT]`, `draft add KEY TEXT`, `draft del NID`, `send`, `ok SENT` and `tell TEXT`.
+// the buttons run `answer KEY [TEXT]`, `draft add KEY TEXT`, `draft del NID`, `send`, `ok SENT`, `tell TEXT`,
+// `block ID REASON`, `unblock ID` and `detail ID` (Details).
 // Each prints one JSON object. The format: README.md here; a working example: example/board.py.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -163,9 +164,12 @@ export default class HarnessOverview extends View {
     cx.notify();
   }
 
-  // A link in card text: `session:<address>` goes to that session, anything else opens in the browser.
-  openLink(url) {
+  // A link in card text: `session:<address>` goes to that session, `result:<n>` (in Details) opens that
+  // result file in the reader, anything else opens in the browser.
+  openLink(url, cx) {
     if (url.startsWith("session:")) return this.goTo(url.slice("session:".length));
+    const k = resultIndex(url);
+    if (k !== null) return this.openResult(k, cx);
     const [cmd, pre] = opener();
     exec(cmd, [...pre, url]).catch(() => {});
   }
@@ -237,6 +241,36 @@ export default class HarnessOverview extends View {
         .child("more")));
   }
 
+  // Details: everything the harness holds about a subtask (`detail ID`, read now) in the reader.
+  details(sid, cx) {
+    const r = { title: `${sid} · details`, md: "Reading…", acts: null, results: [] };
+    this.reader = r;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let d;
+      try { d = await this.call(["detail", sid]); } catch (e) { d = { ok: false, error: String(e?.message ?? e) }; }
+      if (this.reader !== r) return;
+      r.md = formatText(detailMarkdown(d));
+      r.results = d.results ?? [];
+      cx.notify();
+    });
+  }
+
+  // A result file named in Details, in the reader; "Back to details" returns.
+  openResult(k, cx) {
+    const back = this.reader;
+    const res = back?.results?.[k];
+    if (!res?.md) return;
+    this.reader = { title: res.path.split("/").pop(), md: formatText(res.md), results: [],
+      acts: { extra: (t) => [this.btn(t, "rd-back", "Back to details", (cx) => { this.reader = back; cx.notify(); })] } };
+    cx?.notify();
+  }
+
+  detailsBtn(t, id, sid) {
+    return this.btn(t, `${id}-details`, "Details", (cx) => this.details(sid, cx),
+      { tip: "Everything about this subtask: its fields, session, messages, history and result files" });
+  }
+
   openReader(title, md, acts, cx) {
     this.reader = { title, md, acts };
     cx.notify();
@@ -287,7 +321,7 @@ export default class HarnessOverview extends View {
         .child(div().id("rd-close").p(4).rounded(4).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Close (Esc)").on_click((_e, cx) => close(cx)).child(svg("mods/workspace-chrome/x.svg").size(14))))
       .child(v_flex().id("rd-body").flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground)
-        .child(TextView.markdown("rd-md", r.md).selectable(true).w_full().on_link_click((url, _cx) => this.openLink(url))))
+        .child(TextView.markdown("rd-md", r.md).selectable(true).w_full().on_link_click((url, cx) => this.openLink(url, cx))))
       .when(Boolean(r.acts), (el) => el.child(this.readerFoot(t, r.acts)));
     return div().id("reader-backdrop").absolute().inset_0().flex().items_center().justify_center().p(32).bg("#00000099")
       .on_click((_e, cx) => close(cx))
@@ -357,7 +391,7 @@ export default class HarnessOverview extends View {
       .child(editing ? this.editor(t, i.qkey, i.draft.length > 0)
         : h_flex().gap(6).child(this.btn(t, `${id}-ans`, i.draft.length ? "Answer / send drafts" : "Answer", (cx) => this.openEditor(i.qkey, head, cx), { disabled: Boolean(this.busy) }))
           .child(div().flex_1()).children(okBtn(t, id)))
-      .when(Boolean(i.id) && i.column !== "FYI", (el) => el.child(this.blockRow(t, id, i.id)));
+      .when(Boolean(subtaskId(i.id)), (el) => el.child(this.blockRow(t, id, i.id, { block: i.column !== "FYI" })));
   }
 
   // Saved drafts under `key`, then the answer box or the button that opens it (Ask / Answer…).
@@ -370,13 +404,15 @@ export default class HarnessOverview extends View {
           { disabled: Boolean(this.busy), tip: "Ask the manager about this; your text goes with its context" })));
   }
 
-  // Block on a card: opens a box for what it waits for, then `block ID REASON` (the card moves to Blocked).
-  blockRow(t, id, sid) {
-    if (!sid) return div();
-    if (this.blockFor !== sid) {
-      return h_flex().gap(6).child(div().flex_1()).child(this.btn(t, `${id}-block`, "Block", (cx) => {
-        this.blockFor = sid; this.blockText.set_value(""); this.blockText.focus(); cx.notify();
-      }, { disabled: Boolean(this.busy), tip: "Park it in Blocked: it waits for something; the manager pauses its agent" }));
+  // Details, and Block: a box for what it waits for, then `block ID REASON` (the card moves to Blocked).
+  // `block` false: Details only (an FYI card).
+  blockRow(t, id, sid, { block = true } = {}) {
+    if (!subtaskId(sid)) return div();
+    if (this.blockFor !== sid || !block) {
+      return h_flex().gap(6).child(this.detailsBtn(t, id, sid)).child(div().flex_1())
+        .when(block, (el) => el.child(this.btn(t, `${id}-block`, "Block", (cx) => {
+          this.blockFor = sid; this.blockText.set_value(""); this.blockText.focus(); cx.notify();
+        }, { disabled: Boolean(this.busy), tip: "Park it in Blocked: it waits for something; the manager pauses its agent" })));
     }
     const busy = this.busy === `block-${sid}`;
     return v_flex().id(`${id}-blockbox`).gap(6).pt(4)
@@ -406,6 +442,8 @@ export default class HarnessOverview extends View {
       .when(Boolean(x.last), (el) => el.child(this.body(t, `${id}-last`, `last: ${x.last}`, x.sessions, 11.5, `${taskLabel(x)} · last`, null, { acts })))
       .when(x.sessions.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4).children(x.sessions.map((s) => this.sessionChip(t, `${id}-s-${s.address}`, s)))))
       .child(h_flex().gap(6).items_center()
+        .child(this.detailsBtn(t, id, x.id))
+        .child(div().flex_1())
         .child(this.btn(t, `${id}-unblock`, this.busy === `unblock-${x.id}` ? "…" : "Unblock", (cx) => {
           this.act(`unblock-${x.id}`, blockArgs(x.id, null), cx, (r) => `[${x.id}] unblock sent${r.pinged ? "" : " (manager not pinged: it is busy with a dialog)"}`);
         }, { primary: true, disabled: Boolean(this.busy) || b.pending === "unblock", tip: "It no longer waits: the manager resumes its agent" })))
@@ -484,6 +522,7 @@ export default class HarnessOverview extends View {
           .child(editing ? this.editor(t, e.key, e.draft.length > 0)
             : h_flex().gap(6).items_center()
               .child(this.btn(t, `${eid}-more`, askLabel, (cx) => this.openEditor(e.key, e.name, cx), { disabled: Boolean(this.busy) }))
+              .when(Boolean(subtaskId(e.name)), (el) => el.child(this.detailsBtn(t, eid, e.name)))
               // The batch's own buttons sit at the foot of the card, beside the last entry's Ask more.
               .when(k === last, (el) => el.child(div().flex_1()).children(batchBtns)))
           .when(editing && k === last && batchBtns.length > 0, (el) => el.child(h_flex().gap(6).items_center().child(div().flex_1()).children(batchBtns)));

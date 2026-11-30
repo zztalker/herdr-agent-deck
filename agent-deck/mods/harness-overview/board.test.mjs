@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -477,4 +477,17 @@ test("a Blocked card says what it waits for, who blocked it, and what is pending
   assert.equal(blockLine({ reason: "x", by: "user", pending: "block" }), "waits for: x · block sent, the manager applies it");
   assert.equal(blockLine({ reason: "x", by: "user", pending: "unblock" }), "waits for: x · unblock sent, the manager applies it");
   assert.equal(blockLine({ reason: "", by: "agent" }), "waits for: (not said) (its agent blocked it)");
+});
+
+test("Details: which names are subtask IDs, result links, and the reader's text", () => {
+  assert.equal(subtaskId("CS-17"), "CS-17");
+  assert.equal(subtaskId("ER-1/!88"), "ER-1/!88");
+  for (const x of ["cloud-scan (new)", "https://x/y", "", null, undefined, "CS-1; rm"]) assert.equal(subtaskId(x), null, String(x));
+  assert.equal(resultIndex("result:1"), 1);
+  for (const x of ["result:", "result:x", "session:ai-ws/t1", "https://x"]) assert.equal(resultIndex(x), null, x);
+  // the agent's address becomes a session link; the rest stays markdown
+  const md = detailMarkdown({ md: "- **Agent:** `ai-ws/t1j`\n- see https://x/y\n", sessions: ["ai-ws/t1j"] });
+  assert.match(md, /\[ai-ws\/t1j\]\(session:ai-ws\/t1j\)/);
+  assert.match(md, /\(https:\/\/x\/y\)/);
+  assert.equal(detailMarkdown({ ok: false, error: "unknown subtask CS-9" }), "**Could not read it:** unknown subtask CS-9");
 });
