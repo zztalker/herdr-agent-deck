@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -47,6 +47,7 @@ export default class HarnessOverview extends View {
     this.reader = null; // {title, md, acts}: the text "more" opened; acts: its card's buttons (see readerActs)
     this.focus = cx.focus_handle(); // the page's own, so Esc reaches escape() (see render)
     this.showFyi = false;
+    this.showClosed = false;
     // ACKed answers (ackKey): read, nothing to send; behind the ACKs toggle. This page only.
     this.acks = [];
     try { this.acks = JSON.parse(localStorage.getItem("acks") ?? "[]"); } catch {}
@@ -68,6 +69,8 @@ export default class HarnessOverview extends View {
     this.blockFor = null; // the subtask ID whose Block box is open
     this.okConfirm = null; // the answer whose OK waits for its second press (okPress)
     this.blockText = TextareaState.new({ placeholder: "What does it wait for? (a build, a team, a ticket…)", rows: 2 });
+    this.okFor = null; // the subtask ID whose OK box (why it is done) is open
+    this.okText = TextareaState.new({ placeholder: "Why is it done? (what it delivered, what you checked)", rows: 2 });
     if (checking()) return;
     this.load(cx);
     // `harness-overview.drafts` opens the Drafts dialog, `.message` the Message dialog, `.refresh` rereads, `.task <name>` / `.task`
@@ -147,6 +150,7 @@ export default class HarnessOverview extends View {
     else if (step === "drafts") this.showDrafts = false;
     else if (step === "edit") this.edit = null;
     else if (step === "block") this.blockFor = null;
+    else if (step === "okReason") this.okFor = null;
     else if (step === "ok") this.okConfirm = null;
     else if (step === "query") { this.query = ""; this.input.set_value(""); }
     // The answer box or filter had the keyboard; give it back to the page so Esc keeps working.
@@ -268,6 +272,19 @@ export default class HarnessOverview extends View {
     cx?.notify();
   }
 
+  // A done or closed subtask in the Closed list under FYI: one line; it or Details opens Details.
+  closedRow(t, x) {
+    const id = `cl-${x.id}`;
+    return h_flex().id(id).w_full().gap(6).items_center().px(8).py(4).rounded(6).bg(t.surface).border(1).border_color(t.border)
+      .cursor_pointer().hover((st) => st.bg(t.hover)).tooltip(x.last || x.title || x.id)
+      .on_click((_e, cx) => this.details(x.id, cx))
+      .child(div().flex_none().font_semibold().text_size(11.5).text_color(t.foreground).child(x.id))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(x.title ?? ""))
+      .child(this.chip(t, `${id}-st`, x.state, t.dim))
+      .when(Boolean(x.updated), (el) => el.child(this.chip(t, `${id}-up`, x.updated.slice(0, 10), t.dim, x.updated)))
+      .child(this.detailsBtn(t, id, x.id));
+  }
+
   detailsBtn(t, id, sid) {
     return this.btn(t, `${id}-details`, "Details", (cx) => this.details(sid, cx),
       { tip: "Everything about this subtask: its fields, messages, history and result files" });
@@ -365,7 +382,11 @@ export default class HarnessOverview extends View {
     const editing = this.editingOnCard(i.qkey);
     const head = cardTitle(i);
     // OK on a card that holds an answered thread (the script folds it in and gives its batch as `ok`).
-    const okBtn = (t, pre, done = () => {}) => (i.ok && qs === "answered" ? this.okButtons(t, pre, i.ok, done) : []);
+    // On a subtask OK closes it, with your reason: under the card (blockRow); in the reader it opens that box.
+    const okBtn = (t, pre, done = () => {}) => (subtaskId(i.id)
+      ? (pre === "rd-it" ? [this.btn(t, `${pre}-ok`, "OK", (cx) => { done(cx); this.openOk(i.id, cx); },
+        { primary: true, disabled: Boolean(this.busy), tip: "Close this subtask: say why it is done" })] : [])
+      : i.ok && qs === "answered" ? this.okButtons(t, pre, i.ok, done) : []);
     const acts = { ask: { key: i.qkey, label: "Answer", title: head }, extra: (t) => okBtn(t, "rd-it", (cx) => { this.closeReader(); cx.notify(); }) };
     const qs = i.question;
     const extra = (i.links ?? []).filter((u) => !(i.text ?? "").includes(u));
@@ -404,15 +425,37 @@ export default class HarnessOverview extends View {
           { disabled: Boolean(this.busy), tip: "Ask the manager about this; your text goes with its context" })));
   }
 
-  // Details, and Block: a box for what it waits for, then `block ID REASON` (the card moves to Blocked).
-  // `block` false: Details only (an FYI card).
+  // OK on a subtask: a box for why it is done, then `close ID REASON` (inbox/<task>@<ID>@done.txt).
+  openOk(sid, cx) {
+    this.okFor = sid; this.blockFor = null; this.okText.set_value(""); this.okText.focus(); cx.notify();
+  }
+
+  okBox(t, id, sid) {
+    const busy = this.busy === `close-${sid}`;
+    return v_flex().id(`${id}-okbox`).gap(6).pt(4)
+      .child(Textarea.new(this.okText).w_full().text_size(12).rounded(6).border(1).border_color(t.done ?? t.accent).bg(t.chrome).p(6))
+      .child(h_flex().gap(6).items_center()
+        .child(this.btn(t, `${id}-ok-go`, busy ? "Closing…" : `Close ${sid}`, (cx) => {
+          const args = closeArgs(sid, this.okText.value());
+          if (!args) return;
+          this.okFor = null;
+          this.act(`close-${sid}`, args, cx, (r) => `[${sid}] closed${r.pinged ? "" : " (manager not pinged: it is busy with a dialog)"}`);
+        }, { primary: true, disabled: Boolean(this.busy), tip: "Only this closes a subtask: the manager sets it done with your reason" }))
+        .child(this.btn(t, `${id}-ok-cancel`, "Cancel", (cx) => { this.okFor = null; cx.notify(); })));
+  }
+
+  // Details, OK (close it, saying why) and Block: a box for what it waits for, then `block ID REASON`
+  // (the card moves to Blocked). `block` false: no Block (an FYI card).
   blockRow(t, id, sid, { block = true } = {}) {
     if (!subtaskId(sid)) return div();
+    if (this.okFor === sid) return this.okBox(t, id, sid);
     if (this.blockFor !== sid || !block) {
       return h_flex().gap(6).child(this.detailsBtn(t, id, sid)).child(div().flex_1())
         .when(block, (el) => el.child(this.btn(t, `${id}-block`, "Block", (cx) => {
-          this.blockFor = sid; this.blockText.set_value(""); this.blockText.focus(); cx.notify();
-        }, { disabled: Boolean(this.busy), tip: "Park it in Blocked: it waits for something; the manager pauses its agent" })));
+          this.blockFor = sid; this.okFor = null; this.blockText.set_value(""); this.blockText.focus(); cx.notify();
+        }, { disabled: Boolean(this.busy), tip: "Park it in Blocked: it waits for something; the manager pauses its agent" })))
+        .child(this.btn(t, `${id}-ok`, "OK", (cx) => this.openOk(sid, cx),
+          { primary: true, disabled: Boolean(this.busy), tip: "Close this subtask: say why it is done (only this closes one)" }));
     }
     const busy = this.busy === `block-${sid}`;
     return v_flex().id(`${id}-blockbox`).gap(6).pt(4)
@@ -701,7 +744,7 @@ export default class HarnessOverview extends View {
       .child(line("`<command> json` prints one JSON object (exit 0) with:"))
       .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Blocked" | "Closed", sessions, last, block?: {reason, since, by, pending} }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note] }'))
       .child(line('card: { qkey, id, column, group, text (markdown), age, due, rec, tasks: [..], sessions: [{address, status}], links: [url], question, draft: [{nid, text}] }'))
-      .child(line('The buttons run `<command> answer KEY [TEXT]` (send now), `draft add KEY TEXT`, `draft edit NID TEXT`, `draft del NID`, `send` (every draft), `ok SENT`, `tell TEXT` (the Message button), `block ID REASON` and `unblock ID`, each printing { "ok": true | false, "error": … }.'))
+      .child(line('The buttons run `<command> answer KEY [TEXT]` (send now), `draft add KEY TEXT`, `draft edit NID TEXT`, `draft del NID`, `send` (every draft), `ok SENT`, `close ID REASON` (OK on a subtask), `tell TEXT` (the Message button), `block ID REASON` and `unblock ID`, each printing { "ok": true | false, "error": … }.'))
       .child(line(`Full description: ${appHome()}/mods/harness-overview/README.md`)));
   }
 
@@ -794,7 +837,12 @@ export default class HarnessOverview extends View {
       .children(threads.map((b) => this.batchCard(t, b, known)))];
     // FYI and ACKs fold away; a search that matches cards in them unrolls them (folded).
     const ackFold = folded("ACKs", this.showAcks, words.length > 0, acks.acked.length);
-    const fyiFold = folded("FYI", this.showFyi, words.length > 0, c.fyi.length);
+    const fyiFold = folded("FYI", this.showFyi, words.length > 0, c.fyi.length + c.closed.length);
+    const closedFold = folded("Closed", this.showClosed, words.length > 0, c.closed.length);
+    const closedToggle = this.btn(t, "closed", closedFold.label, (cx) => { this.showClosed = !this.showClosed; cx.notify(); },
+      { disabled: closedFold.locked, tip: closedFold.locked ? "Shown while your search matches them" : "Done and closed subtasks: press one for Details" });
+    const closedRows = c.closed.length === 0 ? [] : [h_flex().id("closed-row").child(closedToggle),
+      ...(closedFold.show ? c.closed.map((x) => this.closedRow(t, x)) : [])];
     const ackToggle = this.btn(t, "acks", ackFold.label, (cx) => { this.showAcks = !this.showAcks; cx.notify(); },
       { disabled: ackFold.locked, tip: ackFold.locked ? "Shown while your search matches them" : "Answers you ACKed: read, nothing sent" });
     const fyiToggle = this.btn(t, "fyi", fyiFold.label, (cx) => { this.showFyi = !this.showFyi; cx.notify(); },
@@ -804,7 +852,7 @@ export default class HarnessOverview extends View {
       .child(this.column(t, "needs", "Needs you", c.needs.length, t.blocked, c.needs.map((i) => this.card(t, i))))
       .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, c.reviews.map((i) => this.card(t, i))))
       .child(this.column(t, "progress", "In progress", c.tasks.length + nAsked, t.ansi2 ?? t.accent,
-        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? c.fyi.map((i) => this.card(t, i)) : []),
+        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? [...c.fyi.map((i) => this.card(t, i)), ...closedRows] : []),
           ...(acks.acked.length ? [h_flex().id("acks-row").child(ackToggle), ...(ackFold.show ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])]))
       .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
         { empty: "Nothing blocked" })))

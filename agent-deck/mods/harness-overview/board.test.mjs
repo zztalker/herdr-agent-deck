@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -463,6 +463,29 @@ test("blocked subtasks are their own column, oldest block first, and leave In pr
   assert.deepEqual(c.tasks.map((x) => x.id), ["CS-1"]);
   assert.deepEqual(columns(data, (x) => x.id === "CS-2").parked.map((x) => x.id), ["CS-2"], "the filter applies");
   assert.deepEqual(columns({}).parked, []);
+});
+
+test("done and closed subtasks are a Closed list, newest first, out of In progress", () => {
+  const data = { tasks: [
+    { id: "CS-1", column: "Active" },
+    { id: "CS-2", column: "Closed", state: "done", updated: "2026-11-24 10:00 UTC" },
+    { id: "INF-4", column: "Closed", state: "closed", updated: "2026-11-30 12:00 UTC" },
+  ] };
+  const c = columns(data);
+  assert.deepEqual(c.closed.map((x) => x.id), ["INF-4", "CS-2"]);
+  assert.deepEqual(c.tasks.map((x) => x.id), ["CS-1"]);
+  assert.deepEqual(columns(data, (x) => x.id === "CS-2").closed.map((x) => x.id), ["CS-2"], "the filter applies");
+  assert.deepEqual(columns({}).closed, []);
+});
+
+test("OK closes a subtask with your reason; nothing without one; Esc closes its box", () => {
+  // CS-29: only inbox/<task>@<ID>@done.txt closes a subtask, written by `close ID REASON`
+  assert.deepEqual(closeArgs("CS-29", "  20 servers picked \n"), ["close", "CS-29", "20 servers picked"]);
+  assert.equal(closeArgs("CS-29", "   "), null);
+  assert.equal(closeArgs("CS-29", undefined), null);
+  const none = { reader: null, message: null, taskMenu: false, showDrafts: false, draftEdit: null, edit: null, blockFor: null, okConfirm: null, query: "" };
+  assert.equal(escapeStep({ ...none, okFor: "CS-29", query: "x" }), "okReason");
+  assert.equal(escapeStep({ ...none, okFor: "CS-29", edit: { key: "k" } }), "edit");
 });
 
 test("Block sends what it waits for; Unblock sends the ID alone", () => {

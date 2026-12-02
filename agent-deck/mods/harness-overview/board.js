@@ -53,6 +53,9 @@ export function columns(data, keep = () => true) {
     // Subtasks you (or their agent) parked: they wait for something; oldest block first.
     parked: (data?.tasks ?? []).filter((x) => x.column === "Blocked").filter(keep)
       .sort((a, b) => (a.block?.since ?? "").localeCompare(b.block?.since ?? "")),
+    // Done and closed subtasks, newest first: a list under FYI, each with Details.
+    closed: (data?.tasks ?? []).filter((x) => x.column === "Closed").filter(keep)
+      .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")),
     blocked: data?.blocked ?? [],
     answered: batches.filter((b) => b.status === "answered"),
     waiting: batches.filter((b) => b.status === "waiting" || b.status === "ok-sent"),
@@ -343,6 +346,7 @@ export function escapeStep(s) {
   if (s.showDrafts) return s.draftEdit ? "draftEdit" : "drafts";
   if (s.edit) return "edit";
   if (s.blockFor) return "block";
+  if (s.okFor) return "okReason";
   if (s.okConfirm) return "ok";
   if (s.query) return "query";
   return "close";
@@ -398,6 +402,13 @@ export function blockArgs(id, reason) {
   if (reason === null || reason === undefined) return ["unblock", id];
   const r = reason.trim();
   return r ? ["block", id, r] : null;
+}
+
+// OK on a subtask: `close ID REASON` (inbox/<task>@<ID>@done.txt, the only thing that closes one;
+// user rule 2026-12-02). No reason, nothing to send.
+export function closeArgs(id, reason) {
+  const r = (reason ?? "").trim();
+  return r ? ["close", id, r] : null;
 }
 
 // A Blocked card's line: what it waits for, and whether your Block / Unblock still waits on the manager.

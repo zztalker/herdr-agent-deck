@@ -2,6 +2,13 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-02
+
+### Added
+- **Harness board, only you close a subtask:** **OK** on a subtask (any card or In-progress card, and in the reader) asks *why it is done*, then **Close <ID>** runs `close ID REASON`. That writes `inbox/<task>@<ID>@done.txt`. Under the new harness rule (README §2a), only that file closes a subtask: `bin/hio claim` sets it done with your reason, and the manager can no longer set done or closed itself (`hio state` turns it into on-review). A message about a finished subtask reopens it and shows under Waiting harness. Before, CS-29 was closed when its agent finished, and the request you sent afterwards vanished. Tests: `closeArgs` / `escapeStep` in `board.test.mjs`, `CloseByUser` in `test_hboard.py`, `OnlyTheUserCloses` in `test_hio.py`.
+- **Harness board, Details for a decision that points elsewhere:** MDET-2's decision said "options: MDET-3..9 (see h.result)", but the options were only in a label on the agent's session. Now `bin/hio out` adds the agent's `h.result` for that subtask to the message when the message is written. In Details, a result file the subtask's own messages name belongs to it, whatever its name (MDET-2's plan is `MDET-1-plan.md`). When the subtask has no report of its own, the first such file is shown in full. Two reports with the same name are labelled with their task (`infra/INF-7-runner-807.md`). Tests: `test_hio.py` `OutKeepsTheResult`, `test_hboard.py` `SubtaskDetail`.
+- **Harness board, closed subtasks:** done and closed subtasks used to drop off the board. Now they are listed behind a **Closed (N)** toggle under FYI, newest first, one line each; pressing a row opens its Details. A search unrolls the list (`INF-4` finds it). `hboard.py` sends them as `tasks` rows with `column: "Closed"`, except one that already has an FYI card. Tests: `columns` in `board.test.mjs`, `InboxThreads` in `test_hboard.py`.
+
 ## 2026-12-01
 
 ### Changed

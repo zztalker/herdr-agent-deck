@@ -52,6 +52,8 @@ Only `ok` is required; a missing part shows as empty. `manager` and `commit` are
 | `FYI` | **In progress**, behind the FYI toggle (a search that matches FYI cards shows them) |
 | anything else | not shown |
 
+**Closed.** `tasks` rows with `"column": "Closed"` (done and closed subtasks) are a one-line list behind a `Closed (N)` toggle at the foot of the FYI cards, newest `updated` first. A row, or its **Details**, opens that subtask's Details. The FYI count includes them, and a search that matches them unrolls both toggles.
+
 A Needs-you or Reviews card with a `question` status other than `answered` (you asked about it, or sent your OK) waits on the harness, not on you: it shows under **In progress**, **Waiting harness**, until the script drops it or changes its status. An `answered` card stays in its column: the answer is yours to read.
 
 **card:**
@@ -66,7 +68,9 @@ A Needs-you or Reviews card with a `question` status other than `answered` (you 
 | `sessions` | `[{ "address": "vm/t2", "status": "blocked" }]`: chips colored by status; a running one (status set) is a button that goes to that session. |
 | `links` | URLs, opened in the browser; shown as chips only when the text doesn't already contain them. |
 | `question` | Status of a question you sent about it: `waiting`, `answered`, `ok-sent`, `accepted`. |
-| `ok` | Optional: with `question` `answered`, an **OK** button (on the card and in its reader) that runs `ok <ok>` on its second press: the first turns it into **Accept answer?** and **Cancel** (Esc cancels too). The same goes for OK on a thread card. |
+| `ok` | Optional: with `question` `answered`, on a thread card that names no subtask, an **OK** button (on the card and in its reader) that runs `ok <ok>` on its second press: the first turns it into **Accept answer?** and **Cancel** (Esc cancels too). |
+
+**OK on a subtask** (any card or In-progress card whose `id` is a subtask ID; in the reader too) closes it. A subtask is closed only this way. OK opens a box asking **why it is done**, then **Close <ID>** runs `close ID REASON`, and Cancel or Esc drops it. The script writes `inbox/<task>@<ID>@done.txt`, and the manager sets the subtask done with your reason. Without a reason nothing is sent.
 | `draft` | Your saved notes on it: `[{ "nid": "…", "text": "…" }]`, each with ✕. |
 
 **task** (In progress; `Waiting on you` first, `Closed` left out): `task`, `title`, `state`, `column` (`Active`, `Waiting on you`, `Blocked`, `Closed`), `sessions` (as on cards), `last` (latest log line). Optional: `id` (a subtask's id: the card is named by it, so a task can have several cards, one per subtask; the Task filter still goes by `task`) and `key` (what its **Ask** button passes as `KEY`).
@@ -116,7 +120,8 @@ Links, autolinks and code spans are never split or changed.
 | Send (in the answer / ask box) | `answer KEY [TEXT]` | send that card's drafts plus TEXT now; leave other drafts alone |
 | Send this card (Drafts dialog) | `answer KEY` | send that card's drafts |
 | Send all (Drafts dialog) | `send` | send every draft |
-| OK | `ok SENT` | accept that batch's answer |
+| OK | `ok SENT` | accept that batch's answer (a thread without a subtask) |
+| OK (subtask) | `close ID REASON` | close that subtask, saying why |
 | Send (Message dialog) | `tell TEXT` | send TEXT to the manager now; fail (`"ok": false`) when it can't, such as while the manager waits on a dialog a message would answer |
 
 **KEY** is a card's `qkey`, an answer entry's `key`, `task|<task>` (the **Ask** button on a task card; a task's own `key` if it has one) or `session|<address>` (**Ask** on a blocked session). For the last two the script should send your text with what it knows about that task or session, so the reader has the context.
