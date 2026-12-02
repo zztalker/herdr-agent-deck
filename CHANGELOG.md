@@ -2,9 +2,15 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-01
+
+### Changed
+- **Harness board, Details shows the report:** a result file named after the subtask (`INF-7-runner-807.md`) now appears in full under **Report**, above the messages, rather than only as a link. Details also lists the subtask's other result files: those whose text names its ID and those its report names. INF-7's host data (`devops-inf7-runner807*.md`) had been missing. A file named after another subtask (`CS-10-plan.md` mentions CS-17) stays with that subtask. The change is all in `hboard.py`, with tests in `test_hboard.py`.
+
 ## 2026-11-30
 
 ### Changed
+- **Harness board, no Questions column:** a question or answer you send about something stays on its card, which shows the conversation (newest first; Details has all of it) and moves under **In progress**, **Waiting harness**, until the manager replies. The script (`hboard.py`) now folds a waiting thread into its card instead of sending it as a batch. The only threads left, messages for a new subtask without an ID yet, show there too; ACKs sit at the foot of In progress.
 - **Harness board, OK asks once more:** OK accepts an answer and closes its thread, so the first press turns it into **Accept answer?** with **Cancel**, and only the second press sends it. An OK had gone out on INF-4 when Send was meant. Esc cancels it. Test: `okPress` in `board.test.mjs`.
 - **Harness board, search ignores case** inside `matches` as well, not only because the page lowercases what you type. Test in `board.test.mjs`.
 

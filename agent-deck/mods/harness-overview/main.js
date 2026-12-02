@@ -511,7 +511,7 @@ export default class HarnessOverview extends View {
     ];
   }
 
-  // A Questions card, kept small: per entry its title, the newest answer (else question) cut short,
+  // A thread card (a batch the script still sends, e.g. a message for a new subtask), kept small: per entry its title, the newest answer (else question) cut short,
   // and one "more" that opens the whole thread in the reader, with the same buttons at its foot.
   batchCard(t, b, known = [], acked = false) {
     const id = `qb-${b.sent}`;
@@ -783,11 +783,15 @@ export default class HarnessOverview extends View {
               .child(n > 1 ? `${col} ×${n}` : col)))))
           .when(open || notes.length > 0, (el) => el.child(this.askRow(t, `bl-${b.address}`, key, "Ask", b.address)));
       }))];
-    // Needs-you cards you already asked or answered about: they wait on the harness now.
-    const askedRow = c.asked.length === 0 ? [] : [v_flex().id("asked").flex_none().gap(8)
-      .child(div().px(2).text_size(11).font_semibold().text_color(t.dim).child(`Asked or answered by you, waiting on the harness ${c.asked.length}`))
-      .children(c.asked.map((i) => this.card(t, i)))];
+    // Cards you asked or answered about: they wait on the harness now. No Questions column: the card
+    // carries the conversation; only a message for a new subtask (no ID yet) is a thread of its own here.
     const acks = splitAcks(c.answered, this.acks);
+    const threads = [...acks.open, ...c.waiting];
+    const nAsked = c.asked.length + threads.length;
+    const askedRow = nAsked === 0 ? [] : [v_flex().id("asked").flex_none().gap(8)
+      .child(div().px(2).text_size(11).font_semibold().text_color(t.dim).child(`Waiting harness ${nAsked}`))
+      .children(c.asked.map((i) => this.card(t, i)))
+      .children(threads.map((b) => this.batchCard(t, b, known)))];
     // FYI and ACKs fold away; a search that matches cards in them unrolls them (folded).
     const ackFold = folded("ACKs", this.showAcks, words.length > 0, acks.acked.length);
     const fyiFold = folded("FYI", this.showFyi, words.length > 0, c.fyi.length);
@@ -799,15 +803,11 @@ export default class HarnessOverview extends View {
     return root.child(h_flex().id("body").flex_1().min_h(0).p(12).gap(10).items_stretch()
       .child(this.column(t, "needs", "Needs you", c.needs.length, t.blocked, c.needs.map((i) => this.card(t, i))))
       .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, c.reviews.map((i) => this.card(t, i))))
-      .child(this.column(t, "progress", "In progress", c.tasks.length + c.asked.length, t.ansi2 ?? t.accent,
-        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? c.fyi.map((i) => this.card(t, i)) : [])]))
+      .child(this.column(t, "progress", "In progress", c.tasks.length + nAsked, t.ansi2 ?? t.accent,
+        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? c.fyi.map((i) => this.card(t, i)) : []),
+          ...(acks.acked.length ? [h_flex().id("acks-row").child(ackToggle), ...(ackFold.show ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])]))
       .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
-        { empty: "Nothing blocked" }))
-      .child(this.column(t, "questions", "Questions", acks.open.length + c.waiting.length, t.done,
-        [...acks.open.map((b) => this.batchCard(t, b, known)), ...c.waiting.map((b) => this.batchCard(t, b, known)),
-          ...(acks.acked.length ? [...(acks.open.length + c.waiting.length ? [] : [div().p(4).text_size(12).text_color(t.dim).child("No open questions")]),
-            h_flex().id("acks-row").child(ackToggle), ...(ackFold.show ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])],
-        { empty: "No open questions" })))
+        { empty: "Nothing blocked" })))
       .when(this.showDrafts, (el) => el.child(this.draftsDialog(t, d)))
       .when(Boolean(this.message), (el) => el.child(this.messageDialog(t, d)))
       .when(Boolean(this.reader), (el) => el.child(this.readerDialog(t)));
