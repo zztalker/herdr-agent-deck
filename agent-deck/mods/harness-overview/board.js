@@ -344,6 +344,7 @@ export function escapeStep(s) {
   if (s.message) return "message";
   if (s.taskMenu) return "taskMenu";
   if (s.showDrafts) return s.draftEdit ? "draftEdit" : "drafts";
+  if (s.showStats) return "stats";
   if (s.edit) return "edit";
   if (s.blockFor) return "block";
   if (s.okFor) return "okReason";
@@ -457,4 +458,36 @@ export function sendArgs(key, text, hasDrafts) {
   const t = (text ?? "").trim();
   if (!t && !hasDrafts) return null;
   return ["answer", key, ...(t ? [t] : [])];
+}
+
+// --- the Harness (stats) view ------------------------------------------------------------------
+
+// The columns of the Harness view, in order: who each subtask waits on (hboard's `stats`).
+export const STAT_COLUMNS = [
+  { key: "human", label: "Human", tip: "Needs your decision" },
+  { key: "review", label: "Review", tip: "On review or ready to merge: yours to check" },
+  { key: "progress", label: "In progress", tip: "An agent works on it" },
+  { key: "blocked", label: "Blocked", tip: "Parked: waits on something" },
+  { key: "closed", label: "Done", tip: "Done or closed" },
+];
+
+// One row per task (counts and IDs per column), tasks with the most open work first; and the totals.
+export function statsTable(data) {
+  const total = Object.fromEntries(STAT_COLUMNS.map((c) => [c.key, 0]));
+  const rows = (data?.stats ?? []).map((x) => {
+    const ids = Object.fromEntries(STAT_COLUMNS.map((c) => [c.key, x[c.key] ?? []]));
+    const n = Object.fromEntries(STAT_COLUMNS.map((c) => [c.key, ids[c.key].length]));
+    for (const c of STAT_COLUMNS) total[c.key] += n[c.key];
+    return { task: x.task, ids, n, open: n.human + n.review + n.progress + n.blocked };
+  }).sort((a, b) => b.open - a.open || a.task.localeCompare(b.task));
+  return { rows, total };
+}
+
+// --- errors you can copy -------------------------------------------------------------------------
+
+// The toast for a failed action. Clicking it sends `copy-error` to this mod, which copies the text
+// (a toast's own text can't be selected).
+export function errorToast(text) {
+  return { title: "Harness: click to copy the error", body: text || "failed", level: "error", timeout: 15000,
+    action: { name: "harness-overview.copy-error" } };
 }

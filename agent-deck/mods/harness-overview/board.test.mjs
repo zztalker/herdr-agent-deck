@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -548,4 +548,43 @@ test("Esc closes an open Block box or a pending OK before the board", () => {
   assert.equal(escapeStep({ okConfirm: "B1" }), "ok");
   assert.equal(escapeStep({ okConfirm: "B1", query: "x" }), "ok");
   assert.equal(escapeStep({ edit: { key: "k" }, blockFor: "CS-5" }), "edit");
+});
+
+// --- the Harness (stats) view ------------------------------------------------------------------
+
+test("stats: a row per task with counts and IDs, open work first, then a total", () => {
+  const z = { human: [], review: [], progress: [], blocked: [], closed: [] };
+  const data = { stats: [
+    { ...z, task: "arch", closed: ["AR-1", "AR-2"] },
+    { ...z, task: "cloud-scan", human: ["CS-1"], review: ["CS-2", "CS-3"], closed: ["CS-9"] },
+    { ...z, task: "security", progress: ["SEC-1"], blocked: ["SEC-2"] },
+  ] };
+  const s = statsTable(data);
+  assert.deepEqual(s.rows.map((r) => r.task), ["cloud-scan", "security", "arch"]);
+  assert.deepEqual(s.rows[0].n, { human: 1, review: 2, progress: 0, blocked: 0, closed: 1 });
+  assert.deepEqual(s.rows[0].ids.review, ["CS-2", "CS-3"]);
+  assert.equal(s.rows[0].open, 3);
+  assert.deepEqual(s.total, { human: 1, review: 2, progress: 1, blocked: 1, closed: 3 });
+  assert.deepEqual(STAT_COLUMNS.map((c) => c.key), ["human", "review", "progress", "blocked", "closed"]);
+});
+
+test("stats: no data or an old board without stats is an empty table", () => {
+  for (const d of [null, {}, { stats: [] }]) assert.deepEqual(statsTable(d), { rows: [], total: { human: 0, review: 0, progress: 0, blocked: 0, closed: 0 } });
+});
+
+test("Esc closes the Harness view before the board", () => {
+  assert.equal(escapeStep({ showStats: true }), "stats");
+  assert.equal(escapeStep({ showStats: true, reader: true }), "reader");
+});
+
+// --- errors you can copy -------------------------------------------------------------------------
+
+test("an error toast says it copies and clicking it sends copy-error to this mod", () => {
+  const n = errorToast("hboard: usage\n  block ID REASON");
+  assert.equal(n.level, "error");
+  assert.equal(n.title, "Harness: click to copy the error");
+  assert.equal(n.body, "hboard: usage\n  block ID REASON");
+  assert.deepEqual(n.action, { name: "harness-overview.copy-error" });
+  assert.equal(errorToast("").body, "failed");
+  assert.equal(errorToast(undefined).body, "failed");
 });

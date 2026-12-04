@@ -2,6 +2,15 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-04
+
+### Fixed
+- **Harness board, OK on a subtask:** **Close <ID>** showed the script's help text as an error, and nothing was closed. `hboard.py`'s list of known commands didn't include `close`. A test in `test_hboard.py` now runs every command the help lists through the CLI.
+
+### Added
+- **Harness board, copy an error:** a toast's text can't be selected, so the error toast of a failed action now reads *Harness: click to copy the error*. Clicking it sends `harness-overview.copy-error` to the board, which copies the full error to the clipboard. The toast stays up for 15 s. A refresh error in the header copies when clicked as well. The board has to be open for the copy to work. Test: `errorToast` in `board.test.mjs`.
+- **Harness board, Harness view:** a **Harness** button in the header opens a table of every subtask by task, in five columns: **Human** (needs your decision), **Review** (on review or ready to merge), **In progress**, **Blocked** and **Done** (done or closed), with totals underneath. Tasks with the most open work are listed first. Hovering a count lists its IDs, and pressing the count shows them as chips; each chip opens Details. Pressing a task name filters the board to that task. `hboard.py` sends the counts as `stats`, covering all subtasks, including ones the board shows only as a card. Tests: `statsTable` / `escapeStep` in `board.test.mjs`, `InboxThreads` in `test_hboard.py`.
+
 ## 2026-12-02
 
 ### Added

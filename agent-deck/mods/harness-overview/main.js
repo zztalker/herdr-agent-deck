@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -58,6 +58,8 @@ export default class HarnessOverview extends View {
     try { this.taskFilter = JSON.parse(localStorage.getItem("taskFilter") ?? "null"); } catch {}
     this.taskMenu = false;
     this.showDrafts = false; // the Drafts dialog
+    this.showStats = false; // the Harness view: subtasks per task
+    this.statsOpen = null; // {task, key}: the cell whose IDs show
     this.draftEdit = null; // the nid of the draft being edited there
     this.draftText = TextareaState.new({ rows: 3 });
     try { this.data = JSON.parse(localStorage.getItem("last") ?? "null"); } catch {}
@@ -73,6 +75,7 @@ export default class HarnessOverview extends View {
     this.okText = TextareaState.new({ placeholder: "Why is it done? (what it delivered, what you checked)", rows: 2 });
     if (checking()) return;
     this.load(cx);
+    // `.copy-error` copies the last error (its toast sends it when clicked).
     // `harness-overview.drafts` opens the Drafts dialog, `.message` the Message dialog, `.refresh` rereads, `.task <name>` / `.task`
     // (all) pick the task (keys can name them).
     cx.spawn(async (cx) => {
@@ -80,6 +83,7 @@ export default class HarnessOverview extends View {
         const c = await nextCommand();
         if (c === "drafts") { this.showDrafts = !this.showDrafts; cx.notify(); }
         if (c === "refresh") this.load(cx);
+        if (c === "copy-error") this.copyError(this.lastError, cx);
         if (c === "message") this.openMessage(cx);
         if (c === "task") this.setTaskFilter(null, cx);
         else if (typeof c === "string" && c.startsWith("task ")) this.setTaskFilter(c.slice(5).trim() || null, cx);
@@ -88,6 +92,18 @@ export default class HarnessOverview extends View {
     cx.timer.every(15000, (cx) => {
       if (dueRefresh(this, Date.now())) this.load(cx);
     });
+  }
+
+  // A failed action: a toast that copies its text when clicked (copy-error above).
+  fail(error) {
+    this.lastError = error || "failed";
+    notify(errorToast(this.lastError));
+  }
+
+  copyError(text, cx) {
+    if (!text) return;
+    cx.write_to_clipboard(text);
+    notify({ title: "Error copied", level: "success", timeout: 2500 });
   }
 
   // The config (re-read every time, so editing it needs no restart), then the board.
@@ -135,7 +151,7 @@ export default class HarnessOverview extends View {
         if (done) notify({ title: done(res), level: "success", timeout: 4000 });
         if (this.edit?.key === key) { this.edit = null; this.answer.set_value(""); }
         if (this.draftEdit && key === `edit-${this.draftEdit}`) this.draftEdit = null;
-      } else notify({ title: "Harness", body: res.error ?? "failed", level: "error", timeout: 8000 });
+      } else this.fail(res.error);
       this.load(cx);
     });
   }
@@ -148,6 +164,7 @@ export default class HarnessOverview extends View {
     else if (step === "taskMenu") this.taskMenu = false;
     else if (step === "draftEdit") this.draftEdit = null;
     else if (step === "drafts") this.showDrafts = false;
+    else if (step === "stats") this.showStats = false;
     else if (step === "edit") this.edit = null;
     else if (step === "block") this.blockFor = null;
     else if (step === "okReason") this.okFor = null;
@@ -731,6 +748,60 @@ export default class HarnessOverview extends View {
       .child(panel);
   }
 
+  // The Harness view: every subtask per task, by who it waits on. A count shows its IDs (each opens
+  // Details); a task name filters the board to that task.
+  statsDialog(t, d) {
+    const { rows, total } = statsTable(d);
+    const colors = { human: t.blocked, review: t.working, progress: t.ansi2 ?? t.accent, blocked: t.ansi3 ?? t.blocked, closed: t.dim };
+    const close = (cx) => { this.showStats = false; this.statsOpen = null; cx.notify(); };
+    const W = 92;
+    const cell = (id, n, color, onClick, tip) => div().id(id).flex_none().w(W).px(6).py(2).rounded(4).text_size(12.5)
+      .text_color(n ? color : t.dim).when(n > 0, (el) => el.font_semibold())
+      .when(Boolean(onClick) && n > 0, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }))
+      .when(Boolean(tip), (el) => el.tooltip(tip))
+      .child(n ? String(n) : "·");
+    const head = h_flex().flex_none().px(8).py(4).gap(0).items_center().border_b(1).border_color(t.border)
+      .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child("Task"))
+      .children(STAT_COLUMNS.map((c) => div().id(`st-h-${c.key}`).flex_none().w(W).px(6).text_size(11).font_semibold().text_color(colors[c.key]).tooltip(c.tip).child(c.label)));
+    const row = (r, i) => {
+      const open = this.statsOpen?.task === r.task ? this.statsOpen.key : null;
+      return v_flex().id(`st-r-${i}`).flex_none().px(8).py(3).rounded(6).when(i % 2 === 1, (el) => el.bg(t.chrome))
+        .child(h_flex().items_center()
+          .child(div().id(`st-t-${i}`).flex_1().min_w(0).truncate().text_size(12.5).text_color(r.open ? t.foreground : t.dim).cursor_pointer()
+            .hover((st) => st.text_color(t.accent)).tooltip(`Show only ${r.task} on the board`)
+            .on_click((_e, cx) => { this.setTaskFilter(r.task, cx); close(cx); })
+            .child(r.task))
+          .children(STAT_COLUMNS.map((c) => cell(`st-c-${i}-${c.key}`, r.n[c.key], colors[c.key],
+            (cx) => { this.statsOpen = open === c.key ? null : { task: r.task, key: c.key }; cx.notify(); },
+            r.n[c.key] ? r.ids[c.key].join(", ") : undefined))))
+        .when(Boolean(open), (el) => el.child(h_flex().flex_wrap().gap(4).pt(4).pb(2)
+          .child(div().text_size(10.5).text_color(t.dim).child(`${STAT_COLUMNS.find((c) => c.key === open).label}:`))
+          .children(r.ids[open].map((sid) => div().id(`st-id-${sid}`).px(6).py(1).rounded(4).border(1).border_color(t.border).text_size(11)
+            .text_color(colors[open]).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Details")
+            .on_click((_e, cx) => { cx.stop_propagation(); this.details(sid, cx); })
+            .child(sid)))));
+    };
+    const openN = total.human + total.review + total.progress + total.blocked;
+    const panel = v_flex().id("stats").w(720).max_h_full().min_h(0).rounded(10).bg(t.popover ?? t.surface).border(1).border_color(t.border).shadow_lg()
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(h_flex().h(44).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Harness"))
+        .child(div().text_size(12).text_color(t.dim).child(`${openN} open, ${total.closed} done · ${rows.length} task${rows.length === 1 ? "" : "s"}`))
+        .child(div().flex_1())
+        .child(div().id("st-close").p(4).rounded(4).text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
+          .tooltip("Close (Esc)").on_click((_e, cx) => close(cx))
+          .child(svg("mods/workspace-chrome/x.svg").size(14))))
+      .child(v_flex().id("st-body").flex_1().min_h(0).p(8).overflow_y_scrollbar()
+        .when(rows.length === 0, (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child(d?.stats ? "No subtasks" : "This board has no stats: update hboard.py")))
+        .when(rows.length > 0, (el) => el.child(head).children(rows.map(row))
+          .child(h_flex().flex_none().px(8).py(4).items_center().border_t(1).border_color(t.border)
+            .child(div().flex_1().text_size(12).font_semibold().text_color(t.foreground).child("Total"))
+            .children(STAT_COLUMNS.map((c) => cell(`st-tot-${c.key}`, total[c.key], colors[c.key]))))));
+    return div().id("stats-backdrop").absolute().inset_0().flex().items_center().justify_center().p(40).bg("#00000099")
+      .on_click((_e, cx) => close(cx))
+      .child(panel);
+  }
+
   setup(t) {
     const mono = (text) => div().px(10).py(6).rounded(6).bg(t.chrome).font_family("monospace").text_size(12).text_color(t.foreground).child(text);
     const line = (text) => div().text_size(12).text_color(t.dim).whitespace_normal().child(text);
@@ -742,7 +813,7 @@ export default class HarnessOverview extends View {
       .child(line('Optional "on": a machine to run the command on. Edits are read the next time the page opens or refreshes.'))
       .child(div().pt(6).text_size(13).font_semibold().text_color(t.foreground).child("What the script delivers"))
       .child(line("`<command> json` prints one JSON object (exit 0) with:"))
-      .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Blocked" | "Closed", sessions, last, block?: {reason, since, by, pending} }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note] }'))
+      .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Blocked" | "Closed", sessions, last, block?: {reason, since, by, pending} }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note],\n  "stats": [{ task, human, review, progress, blocked, closed }] (lists of subtask IDs) }'))
       .child(line('card: { qkey, id, column, group, text (markdown), age, due, rec, tasks: [..], sessions: [{address, status}], links: [url], question, draft: [{nid, text}] }'))
       .child(line('The buttons run `<command> answer KEY [TEXT]` (send now), `draft add KEY TEXT`, `draft edit NID TEXT`, `draft del NID`, `send` (every draft), `ok SENT`, `close ID REASON` (OK on a subtask), `tell TEXT` (the Message button), `block ID REASON` and `unblock ID`, each printing { "ok": true | false, "error": … }.'))
       .child(line(`Full description: ${appHome()}/mods/harness-overview/README.md`)));
@@ -767,13 +838,16 @@ export default class HarnessOverview extends View {
       .when(Boolean(d), (el) => el.child(div().flex_shrink_1().min_w(0).truncate().text_size(11).text_color(t.dim)
         .tooltip(`${d.source} (${d.target}) · last commit: ${d.commit?.subject ?? ""}${d.commit?.dirty ? ` + ${d.commit.dirty} uncommitted` : ""}`)
         .child(`${d.source} · commit ${d.commit?.age ?? "?"} ago · read ${ago(d.at)}`)))
-      .when(Boolean(this.error), (el) => el.child(div().id("err").flex_shrink_1().min_w(0).truncate().text_size(11).text_color(t.blocked).tooltip(this.error)
+      .when(Boolean(this.error), (el) => el.child(div().id("err").flex_shrink_1().min_w(0).truncate().text_size(11).text_color(t.blocked).tooltip(`${this.error}\n\nClick to copy`)
+        .cursor_pointer().on_click((_e, cx) => this.copyError(this.error, cx))
         .child(d ? `refresh failed: ${this.error} (showing the last board)` : this.error)))
       .child(h_flex().id("filter").flex_none().w(260).h(28).px(8).gap(6).items_center().rounded(7).border(1).border_color(words.length ? t.accent : t.border).bg(t.chrome)
         .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
       .when(Boolean(d), (el) => el.child(this.taskPicker(t, d)))
       .child(div().flex_1())
+      .when(Boolean(d), (el) => el.child(this.btn(t, "stats-btn", "Harness", (cx) => { this.showStats = true; this.taskMenu = false; cx.notify(); },
+        { tip: "Subtasks per task: for you, on review, in progress, blocked, done" })))
       .when(Boolean(d), (el) => el.child(this.btn(t, "drafts-btn", `Drafts (${draftN})`, (cx) => { this.showDrafts = true; this.taskMenu = false; cx.notify(); },
         { primary: draftN > 0, tip: "See, edit and send your saved drafts" })))
       .when(Boolean(this.config), (el) => el.child(this.btn(t, "refresh", this.loading ? "Reading…" : "Refresh", (cx) => this.load(cx), { disabled: this.loading })))
@@ -857,6 +931,7 @@ export default class HarnessOverview extends View {
       .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
         { empty: "Nothing blocked" })))
       .when(this.showDrafts, (el) => el.child(this.draftsDialog(t, d)))
+      .when(this.showStats, (el) => el.child(this.statsDialog(t, d)))
       .when(Boolean(this.message), (el) => el.child(this.messageDialog(t, d)))
       .when(Boolean(this.reader), (el) => el.child(this.readerDialog(t)));
   }

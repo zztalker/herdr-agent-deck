@@ -87,9 +87,13 @@ The filter box matches every word against ids, groups, text, tasks, sessions and
 
 **note** (a draft; in `draft` and on cards): `{ "nid", "qkey", "text", "at" }`, plus for the Drafts dialog's titles `id` or `name` (else `key`), `column` or `where`, `group` and `excerpt` (all optional).
 
-**Esc** closes the innermost thing open: an answer box in the reader, the reader, the Message dialog, the Task menu, the Drafts dialog (its edit box first), the answer box, the filter, and only then the board.
+**Esc** closes the innermost thing open: an answer box in the reader, the reader, the Message dialog, the Task menu, the Drafts dialog (its edit box first), the Harness view, the answer box, the filter, and only then the board.
 
 **ACK** on an answered batch means you read it and need nothing more, and tells nobody: unlike **OK**, it runs no command. The batch moves behind an `ACKs (N)` toggle at the foot of In progress (like FYI), where **Un-ACK** brings it back. A search that matches ACKed batches shows them. The page keeps the ACKs itself (its local storage, this computer only), by batch and its number of answers, so a new answer on an ACKed batch shows it again.
+
+**Errors** from a button show as a toast; clicking it copies the error (it sends `harness-overview.copy-error`, which copies the last error). Clicking a refresh error in the header copies it too.
+
+**Harness view** (the `Harness` button): every subtask per task, from the board's `stats` (`[{ task, human, review, progress, blocked, closed }]`, each a list of IDs), in the columns Human (needs-decision), Review (on-review, ready-to-merge), In progress, Blocked and Done (done, closed), with totals. Hovering a count lists its IDs; pressing it shows them as chips, each opening Details. Pressing a task name filters the board to that task.
 
 **Drafts dialog** (the `Drafts (N)` button): every draft by card, with ✎ (edit), ✕, `Send this card` per card and `Send all`.
 
