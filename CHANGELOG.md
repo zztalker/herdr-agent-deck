@@ -5,6 +5,7 @@ What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 ## 2026-12-04
 
 ### Fixed
+- **Harness board, a subtask you closed leaves Reviews:** ARCH-1 and ARCH-2 were closed with OK (`Closed: merged`), but their merge cards stayed under Reviews. A card took its column from its outbox message, whatever the subtask's state. Now a subtask with a `Closed:` reason moves to the Closed list, unless a question of yours is waiting on it. Subtasks the manager set done before the only-you-close rule have no reason (CS-24, RR-5 and six more); they keep their cards until you OK them. Test: `InboxThreads` in `test_hboard.py`.
 - **Harness board, OK on a subtask:** **Close <ID>** showed the script's help text as an error, and nothing was closed. `hboard.py`'s list of known commands didn't include `close`. A test in `test_hboard.py` now runs every command the help lists through the CLI.
 
 ### Added
