@@ -15,8 +15,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
-import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, writeTextFile, shared, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped } from "./board.js";
+import { exec, run, agents, theme, props, closeOverlay, openOverlay, notify, appHome, readTextFile, writeTextFile, shared, setShared, layout, checking, nextCommand, window as win } from "herdr";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, detailActs } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -76,7 +76,9 @@ export default class HarnessOverview extends View {
     this.okText = TextareaState.new({ placeholder: "Why is it done? (what it delivered, what you checked)", rows: 2 });
     if (checking()) return;
     this.load(cx);
-    // `.copy-error` copies the last error (its toast sends it when clicked); `.dock` / `.undock` as the buttons.
+    // `.copy-error` copies the last error (its toast sends it when clicked); `.dock` / `.undock` as the buttons;
+    // `.details <ID>` opens a subtask's Details, `.dock-reader` docks the open text, `.undock-reader` /
+    // `.close-reader` act in the Details tab.
     // `harness-overview.drafts` opens the Drafts dialog, `.message` the Message dialog, `.refresh` rereads, `.task <name>` / `.task`
     // (all) pick the task (keys can name them).
     cx.spawn(async (cx) => {
@@ -85,6 +87,10 @@ export default class HarnessOverview extends View {
         if (c === "drafts") { this.showDrafts = !this.showDrafts; cx.notify(); }
         if (c === "refresh") this.load(cx);
         if (c === "copy-error") this.copyError(this.lastError, cx);
+        const m = boardMode(props());
+        if (typeof c === "string" && c.startsWith("details ") && m !== "reader") this.details(c.slice(8).trim(), cx);
+        if (c === "dock-reader" && m !== "reader" && this.reader && hasNode(layout(), READER.child)) this.dockReader(cx);
+        if ((c === "undock-reader" || c === "close-reader") && m === "reader") this.undockReader(c === "close-reader", cx);
         if (this.config && (c === "dock" && boardMode(props()) === "dialog" || c === "undock" && boardMode(props()) === "docked")) this.place(c, cx);
         if (c === "message") this.openMessage(cx);
         if (c === "task") this.setTaskFilter(null, cx);
@@ -92,7 +98,7 @@ export default class HarnessOverview extends View {
       }
     });
     cx.timer.every(15000, (cx) => {
-      if (dueRefresh(this, Date.now())) this.load(cx);
+      if (boardMode(props()) !== "reader" && dueRefresh(this, Date.now())) this.load(cx);
     });
   }
 
@@ -120,7 +126,7 @@ export default class HarnessOverview extends View {
           this.placed = true;
           if (this.follow(openPlan(this.config, boardMode(props()), shared("layout"), "start"))) return;
         }
-        if (this.config) {
+        if (this.config && boardMode(props()) !== "reader") { // the Details tab reads no board
           const d = await this.call(["json"]);
           if (d.ok) {
             this.data = d;
@@ -187,6 +193,7 @@ export default class HarnessOverview extends View {
   }
 
   escape(cx) {
+    if (boardMode(props()) === "reader") return; // the Details tab: Undock or Close
     const step = escapeStep(this);
     if (step === "close") return this.dismiss();
     if (step === "reader") this.closeReader();
@@ -218,13 +225,20 @@ export default class HarnessOverview extends View {
   }
 
   // A link in card text: `session:<address>` goes to that session, `result:<n>` (in Details) opens that
-  // result file in the reader, anything else opens in the browser.
+  // result file in the reader, anything else opens the link-actions menu (Open / Copy / Show).
   openLink(url, cx) {
     if (url.startsWith("session:")) return this.goTo(url.slice("session:".length));
     const k = resultIndex(url);
     if (k !== null) return this.openResult(k, cx);
-    const [cmd, pre] = opener();
-    exec(cmd, [...pre, url]).catch(() => {});
+    try { openOverlay(linkMenu(url)); } catch {
+      const [cmd, pre] = opener();
+      exec(cmd, [...pre, url]).catch(() => {});
+    }
+  }
+
+  // Markdown with clickable links (see openLink).
+  linkText(id, md, selectable) {
+    return TextView.markdown(id, md).selectable(selectable).w_full().on_link_click((url, cx) => this.openLink(url, cx));
   }
 
   setTaskFilter(value, cx) {
@@ -271,7 +285,7 @@ export default class HarnessOverview extends View {
     const short = url.replace(/^https?:\/\/(www\.)?/, "").replace(/^([^/]+)\/.*?([^/]+\/[^/]+)$/, "$1/…/$2");
     return div().id(id).flex_none().max_w(260).truncate().px(5).py(1).rounded(4).text_size(10.5).text_color(t.accent).cursor_pointer()
       .hover((s) => s.bg(t.hover)).tooltip(url)
-      .on_click((_e, cx) => { cx.stop_propagation(); const [cmd, pre] = opener(); exec(cmd, [...pre, url]).catch(() => {}); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.openLink(url, cx); })
       .child(short);
   }
 
@@ -287,8 +301,7 @@ export default class HarnessOverview extends View {
     return v_flex().id(`${id}-body`).w_full().min_w(0).text_size(size).text_color(t.foreground)
       // Not while the reader is open: a selection spans every selectable text under the drag,
       // so a drag in the reader also picked up the cards behind it.
-      .child(TextView.markdown(`${id}-md`, text).selectable(!this.reader).w_full()
-        .on_link_click((url, _cx) => this.openLink(url)))
+      .child(this.linkText(`${id}-md`, text, !this.reader))
       .when(cut || always, (el) => el.child(div().id(`${id}-more`).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Read it all")
         .on_click((_e, cx) => { cx.stop_propagation(); this.openReader(shortTitle(title), whole ? whole() : formatText(fullText(md ?? "", addrs)), acts, cx); })
@@ -297,7 +310,7 @@ export default class HarnessOverview extends View {
 
   // Details: everything the harness holds about a subtask (`detail ID`, read now) in the reader.
   details(sid, cx) {
-    const r = { title: `${sid} · details`, md: "Reading…", acts: null, results: [] };
+    const r = { title: `${sid} · details`, md: "Reading…", acts: detailActs(sid), results: [], sid };
     this.reader = r;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -344,6 +357,69 @@ export default class HarnessOverview extends View {
   }
 
   // Closing the reader moves an answer box opened in it to its card, text and all.
+  // Dock: the reader's text moves to the Details tab (layouts/agent-deck.json), which shows it full size
+  // beside the terminals and the board; the ⌘⇧H dialog closes too, or it would cover the tab.
+  dockReader(cx) {
+    setShared(READER.key, { docked: { ...dockedText(this.reader), at: Date.now() }, undock: null });
+    this.closeReader();
+    run("layout.select", { stack: READER.stack, child: READER.child });
+    if (boardMode(props()) === "dialog") this.dismiss();
+    cx.notify();
+  }
+
+  // In the Details tab. Undock: the text goes back to the board's reader (its tab takes it, takeUndock).
+  // Close: the tab empties. Either way the Harness board tab shows again.
+  undockReader(close, cx) {
+    const r = this.reader;
+    setShared(READER.key, { docked: null, undock: close || !r ? null : { at: Date.now(), title: r.title, md: r.md, sid: r.sid } });
+    this.reader = null;
+    run("layout.select", { stack: READER.stack, child: "harness-tab" });
+    cx.notify();
+  }
+
+  // What the shared value asks of this copy, at render: the Details tab shows what was docked; a board
+  // copy opens a text Undock sent back. Details are re-read (by ID), so they come after this render.
+  syncDocked(mode, cx) {
+    const v = shared(READER.key);
+    if (mode === "reader") {
+      const dk = v?.docked;
+      if (!dk) { if (this.dockSeen) { this.dockSeen = null; this.reader = null; } return; }
+      if (dk.at === this.dockSeen) return;
+      this.dockSeen = dk.at;
+      if (dk.sid) cx.timer.after(0, (cx) => this.details(dk.sid, cx));
+      else this.reader = { title: dk.title, md: dk.md, results: [] };
+      return;
+    }
+    const u = takeUndock(v, this.undockSeen, Date.now());
+    if (!u) return;
+    this.undockSeen = u.at;
+    if (u.sid) cx.timer.after(0, (cx) => this.details(u.sid, cx));
+    else this.reader = { title: u.title, md: u.md, results: [] };
+  }
+
+  // The Details tab: a docked text full size, with Copy all, Undock and Close.
+  readerTab(t, cx) {
+    const r = this.reader;
+    const root = v_flex().size_full().min_h(0).bg(t.background ?? t.chrome);
+    if (!r) return root.child(div().p(24).text_color(t.dim).child("Nothing docked. Press Dock in a Details view or in a text opened with more."));
+    return root
+      .child(h_flex().h(44).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(r.title || "Text"))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(`Select a part + ${MAC ? "⌘C" : "Ctrl+C"} to copy it`))
+        .child(this.btn(t, "rt-copy", r.copied ? "Copied" : "Copy all", (cx) => {
+          cx.write_to_clipboard(r.md);
+          r.copied = true;
+          cx.notify();
+          cx.timer.after(2000, (cx) => { if (this.reader === r) { r.copied = false; cx.notify(); } });
+        }, { tip: "Copy the whole text (markdown) to the clipboard" }))
+        .when(Boolean(r.sid), (el) => el.child(this.btn(t, "rt-reload", "Refresh", (cx) => this.details(r.sid, cx), { tip: `Read ${r.sid}'s Details again` })))
+        .child(this.btn(t, "rt-undock", "Undock", (cx) => this.undockReader(false, cx), { tip: "Back into the board's reader" }))
+        .child(this.btn(t, "rt-close", "Close", (cx) => this.undockReader(true, cx), { tip: "Empty this tab and show the board" })))
+      .child(v_flex().id("rt-body").flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground)
+        .child(this.linkText("rt-md", r.md, true)))
+      .when(Boolean(r.acts), (el) => el.child(this.readerFoot(t, r.acts)));
+  }
+
   closeReader() {
     if (this.edit?.inReader) this.edit = { ...this.edit, inReader: false };
     this.reader = null;
@@ -385,10 +461,11 @@ export default class HarnessOverview extends View {
           cx.notify();
           cx.timer.after(2000, (cx) => { if (this.reader === r) { r.copied = false; cx.notify(); } });
         }, { tip: "Copy the whole text (markdown) to the clipboard. For a part, select it and press ⌘C / Ctrl+C" }))
-        .child(div().id("rd-close").p(4).rounded(4).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip("Close (Esc)").on_click((_e, cx) => close(cx)).child(svg("mods/workspace-chrome/x.svg").size(14))))
+        .when(hasNode(layout(), READER.child), (el) => el.child(this.btn(t, "rd-dock", "Dock", (cx) => this.dockReader(cx),
+          { tip: "Read it in its own tab (Details), beside the terminals and the board" })))
+        .child(this.btn(t, "rd-close-btn", "Close", (cx) => close(cx), { tip: "Close (Esc)" })))
       .child(v_flex().id("rd-body").flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground)
-        .child(TextView.markdown("rd-md", r.md).selectable(true).w_full().on_link_click((url, cx) => this.openLink(url, cx))))
+        .child(this.linkText("rd-md", r.md, true)))
       .when(Boolean(r.acts), (el) => el.child(this.readerFoot(t, r.acts)));
     return div().id("reader-backdrop").absolute().inset_0().flex().items_center().justify_center().p(32).bg("#00000099")
       .on_click((_e, cx) => close(cx))
@@ -860,6 +937,8 @@ export default class HarnessOverview extends View {
   render(cx) {
     const t = theme();
     const mode = boardMode(props());
+    this.syncDocked(mode, cx);
+    if (mode === "reader") return this.readerTab(t, cx);
     const d = this.config === null ? null : this.data; // no config: no stale board either
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
     const keep = (x) => keepTask(this.taskFilter, x) && matches(words, x);

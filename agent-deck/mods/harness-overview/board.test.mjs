@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, detailActs } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -598,6 +598,7 @@ test("an error toast says it copies and clicking it sends copy-error to this mod
 test("the board knows where it lives: the ⌘⇧H dialog or the Harness board tab of agent-deck", () => {
   assert.equal(boardMode({ overlay: "o1" }), "dialog");
   assert.equal(boardMode({}), "docked");
+  assert.equal(boardMode({ reader: true }), "reader"); // the Details tab
   assert.equal(boardMode(undefined), "docked");
 });
 
@@ -660,4 +661,42 @@ test("capped: a column renders its first CAP cards until you ask for all", () =>
   assert.deepEqual(capped(list, true), { shown: list, hidden: 0 });
   assert.deepEqual(capped([1, 2], false), { shown: [1, 2], hidden: 0 });
   assert.ok(CAP >= 10 && CAP <= 20);
+});
+
+// --- a text or Details docked as its own tab ---------------------------------------------------------
+
+test("dockedText: Details by subtask (re-read in the tab), any other text as it is", () => {
+  assert.deepEqual(dockedText({ title: "CS-29 · details", md: "big…", sid: "CS-29", results: [{ md: "x".repeat(1e6) }] }),
+    { sid: "CS-29", title: "CS-29 · details" });
+  assert.deepEqual(dockedText({ title: "CS-29-poc-servers.md", md: "# servers", results: [] }), { title: "CS-29-poc-servers.md", md: "# servers" });
+  assert.equal(dockedText(null), null);
+});
+
+test("hasNode: Dock shows only where the layout has the Details tab", () => {
+  const tree = { id: "root", children: [{ id: "work", children: [{ id: READER.stack, children: [{ id: "main" }, { id: READER.child }] }] }] };
+  assert.equal(hasNode(tree, READER.child), true);
+  assert.equal(hasNode(tree, "nope"), false);
+  assert.equal(hasNode(null, READER.child), false);
+});
+
+test("takeUndock: a board copy takes an undocked text once, and only while it is new", () => {
+  const now = 1_000_000;
+  const v = { undock: { at: now - 1000, title: "t", md: "m" } };
+  assert.deepEqual(takeUndock(v, null, now), v.undock);
+  assert.equal(takeUndock(v, now - 1000, now), null);        // this copy took it already
+  assert.equal(takeUndock(v, null, now + 60_000), null);      // stale: a copy started later doesn't pop it up
+  assert.equal(takeUndock({ docked: { sid: "CS-1" } }, null, now), null);
+  assert.equal(takeUndock(undefined, null, now), null);
+});
+
+test("linkMenu: a web link opens the link-actions menu at the pointer, as a ⌘-clicked terminal link does", () => {
+  assert.deepEqual(linkMenu("https://example.com/?a"), {
+    mod: "link-actions", kind: "popup", at: "pointer", width: 320, height: 150,
+    props: { view: "menu", link: { kind: "url", raw: "https://example.com/?a", url: "https://example.com/?a" },
+      source: { terminal: null, machine: null, cwd: null, pane: null, tab: null, space: null } },
+  });
+});
+
+test("detailActs: Details asks its subtask's agent through the subtask's key", () => {
+  assert.deepEqual(detailActs("INF-7"), { ask: { key: "subtask|INF-7", label: "Question", title: "INF-7" } });
 });

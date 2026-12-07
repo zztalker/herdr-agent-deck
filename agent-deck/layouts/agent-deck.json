@@ -152,6 +152,17 @@
                   "content": {
                     "mod": "harness-overview"
                   }
+                },
+                {
+                  "type": "block",
+                  "id": "reader-tab",
+                  "title": "Details",
+                  "content": {
+                    "mod": "harness-overview",
+                    "props": {
+                      "reader": true
+                    }
+                  }
                 }
               ]
             },

@@ -116,6 +116,15 @@ export function linkify(md, sessions) {
   return out + textPart((md ?? "").slice(last));
 }
 
+// A web link in card text, the reader or the Details tab asks what to do with it (Open / Copy / Show)
+// through Herdr's link-actions menu, as a ⌘-clicked terminal link does. TextView's link callback
+// carries no modifiers, so a plain click opens the menu.
+export function linkMenu(url) {
+  return { mod: "link-actions", kind: "popup", at: "pointer", width: 320, height: 150,
+    props: { view: "menu", link: { kind: "url", raw: url, url },
+      source: { terminal: null, machine: null, cwd: null, pane: null, tab: null, space: null } } };
+}
+
 // The first `n` visible characters of markdown, never cutting inside a link, an autolink or code;
 // an odd `**` is closed. {text, cut}.
 export function cutMarkdown(md, n) {
@@ -223,6 +232,8 @@ export function knownSessions(data) {
 export const taskKey = (x) => x.key ?? `task|${x.task}`;
 // A task card's name: its subtask `id` when the script gives one (several cards per task), else its task.
 export const taskLabel = (x) => x.id ?? x.task;
+// Details' foot: Question writes to the subtask's agent (via the manager), as Ask on its card does.
+export const detailActs = (sid) => ({ ask: { key: `subtask|${sid}`, label: "Question", title: sid } });
 export const sessionKey = (b) => `session|${b.address}`;
 export const notesFor = (draft, key) => (draft ?? []).filter((n) => n.qkey === key);
 
@@ -503,6 +514,7 @@ export function errorToast(text) {
 // tab), which has no overlay to close. (A floating Herdr window was tried on 2026-12-07: it stops rendering
 // the whole board, about 100 cards, and works only filtered to one task.)
 export function boardMode(p) {
+  if (p?.reader) return "reader"; // the Details tab: a docked text, not the board
   return p?.overlay ? "dialog" : "docked";
 }
 
@@ -553,4 +565,31 @@ export function preview(md, sessions, n, head = 1500) {
 export const CAP = 15;
 export function capped(list, all) {
   return all || list.length <= CAP ? { shown: list, hidden: 0 } : { shown: list.slice(0, CAP), hidden: list.length - CAP };
+}
+
+// --- a text or Details docked as its own tab ---------------------------------------------------------
+
+// The Details tab of layouts/agent-deck.json (the third tab of work-stack) and the shared value that
+// carries what it shows: { docked: what Dock put there | null, undock: {at, title, md, sid?} | null }.
+export const READER = { stack: "work-stack", child: "reader-tab", key: "harness-overview.reader" };
+
+// What Dock hands the Details tab: Details by its subtask ID (the tab re-reads it, so result files never go
+// through shared state), any other text (a card's "more", one result file) as it is.
+export function dockedText(r) {
+  if (!r) return null;
+  return r.sid ? { sid: r.sid, title: r.title } : { title: r.title, md: r.md };
+}
+
+// Is there a node with this id in the layout tree (layout())?
+export function hasNode(tree, id) {
+  if (!tree || typeof tree !== "object") return false;
+  if (tree.id === id) return true;
+  return (tree.children ?? []).some((c) => hasNode(c, id));
+}
+
+// A text Undock sent back to the board, for a board copy to open in its reader: once per copy (`seen`: the
+// `at` it took last), and only within 10 s, so a copy that starts later doesn't pop up an old text.
+export function takeUndock(v, seen, now) {
+  const u = v?.undock;
+  return u && u.at !== seen && now - u.at < 10_000 ? u : null;
 }
