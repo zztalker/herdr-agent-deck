@@ -4,6 +4,9 @@ What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
 ## 2026-12-07
 
+### Fixed
+- **Harness board, questions answered by a state change:** INF-7, 9, 11, 12, 14, RR-TOK, HAR-8/9 and ER-15/18 sat under Waiting harness for days. The manager had answered by moving each subtask to on-review or needs-decision with a note, and wrote no answer file. Such a move, after your newest question and with no newer outbox message, now counts as the answer, and the note shows on the card. INF-6 and INF-10, which you closed with OK after asking, now go to Closed. Tests: `InboxThreads` in `test_hboard.py`.
+
 ### Changed
 - **Harness board, the backend gets the ping:** the harness now has an event-driven backend (HAR-9, harness README §3e), and the manager t11 no longer claims inbox files. After every write to `inbox/` (Send, Message, OK, Block, Unblock), `hboard.py` runs `ssh <host> harness-ping "board: <file>"`, which starts the dispatcher at once. Only if that fails, because the units were rolled back, does it ping t11 as before. Before this, every action also told t11 to claim the file, so t11 and the backend raced for it. The OK text on an answer already matched what `hio` now expects. Tests: `BackendPing` in `test_hboard.py`.
 
