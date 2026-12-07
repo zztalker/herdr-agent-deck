@@ -2,6 +2,11 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-07
+
+### Changed
+- **Harness board, the backend gets the ping:** the harness now has an event-driven backend (HAR-9, harness README §3e), and the manager t11 no longer claims inbox files. After every write to `inbox/` (Send, Message, OK, Block, Unblock), `hboard.py` runs `ssh <host> harness-ping "board: <file>"`, which starts the dispatcher at once. Only if that fails, because the units were rolled back, does it ping t11 as before. Before this, every action also told t11 to claim the file, so t11 and the backend raced for it. The OK text on an answer already matched what `hio` now expects. Tests: `BackendPing` in `test_hboard.py`.
+
 ## 2026-12-04
 
 ### Fixed
