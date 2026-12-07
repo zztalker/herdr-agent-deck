@@ -107,33 +107,53 @@
           "type": "row",
           "children": [
             {
-              "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "agent-deck-pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
+              "type": "stack",
+              "id": "work-stack",
+              "header": {
+                "content": "tabs",
+                "height": 30
+              },
+              "active": "main",
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "agent-deck-pane"
+                        },
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "radius": 10,
+                      "gap": 8,
+                      "lone": true
+                    }
                   },
-                  "background": "background",
-                  "border": {
-                    "width": 1,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
+                  "title": "Terminals"
+                },
+                {
+                  "type": "block",
+                  "id": "harness-tab",
+                  "title": "Harness board",
+                  "content": {
+                    "mod": "harness-overview"
+                  }
                 }
-              }
+              ]
             },
             {
               "id": "panel",

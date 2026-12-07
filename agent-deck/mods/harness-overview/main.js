@@ -15,17 +15,17 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
-import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast } from "./board.js";
+import { exec, run, agents, theme, props, closeOverlay, notify, appHome, readTextFile, writeTextFile, shared, checking, nextCommand, window as win } from "herdr";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
 const SHORT = 140; // visible characters of a card's text before "more" (which opens the reader)
-// A text's links and its short cut, kept by text and sessions: render runs on every change.
-const shortText = memo((md, addrs) => {
-  const full = linkify(repairCut(md), addrs ? addrs.split("\n").map((address) => ({ address })) : []);
-  return { full, ...cutMarkdown(full, SHORT) };
-});
+// A text's short cut, linked, kept by text and sessions: render runs on every change. Only its head is
+// linked (preview); the whole text is linked when "more" opens it (fullText).
+const toSessions = (addrs) => (addrs ? addrs.split("\n").map((address) => ({ address })) : []);
+const shortText = memo((md, addrs) => preview(md, toSessions(addrs), SHORT));
+const fullText = (md, addrs) => linkify(repairCut(md), toSessions(addrs));
 const QS_WORD = { waiting: "question sent", answered: "answered", "ok-sent": "OK sent", accepted: "accepted" };
 const ago = (iso) => {
   const m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
@@ -48,6 +48,7 @@ export default class HarnessOverview extends View {
     this.focus = cx.focus_handle(); // the page's own, so Esc reaches escape() (see render)
     this.showFyi = false;
     this.showClosed = false;
+    this.showAll = {}; // column key -> true: render all its cards, not the first CAP (capped)
     // ACKed answers (ackKey): read, nothing to send; behind the ACKs toggle. This page only.
     this.acks = [];
     try { this.acks = JSON.parse(localStorage.getItem("acks") ?? "[]"); } catch {}
@@ -75,7 +76,7 @@ export default class HarnessOverview extends View {
     this.okText = TextareaState.new({ placeholder: "Why is it done? (what it delivered, what you checked)", rows: 2 });
     if (checking()) return;
     this.load(cx);
-    // `.copy-error` copies the last error (its toast sends it when clicked).
+    // `.copy-error` copies the last error (its toast sends it when clicked); `.dock` / `.undock` as the buttons.
     // `harness-overview.drafts` opens the Drafts dialog, `.message` the Message dialog, `.refresh` rereads, `.task <name>` / `.task`
     // (all) pick the task (keys can name them).
     cx.spawn(async (cx) => {
@@ -84,6 +85,7 @@ export default class HarnessOverview extends View {
         if (c === "drafts") { this.showDrafts = !this.showDrafts; cx.notify(); }
         if (c === "refresh") this.load(cx);
         if (c === "copy-error") this.copyError(this.lastError, cx);
+        if (this.config && (c === "dock" && boardMode(props()) === "dialog" || c === "undock" && boardMode(props()) === "docked")) this.place(c, cx);
         if (c === "message") this.openMessage(cx);
         if (c === "task") this.setTaskFilter(null, cx);
         else if (typeof c === "string" && c.startsWith("task ")) this.setTaskFilter(c.slice(5).trim() || null, cx);
@@ -113,6 +115,11 @@ export default class HarnessOverview extends View {
     cx.spawn(async (cx) => {
       try {
         this.config = parseConfig(await readTextFile(`${appHome()}/${CONFIG_PATH}`));
+        // ⌘⇧H with "open": "docked": the dialog takes you to the Harness board tab and closes
+        if (this.config && !this.placed) {
+          this.placed = true;
+          if (this.follow(openPlan(this.config, boardMode(props()), shared("layout"), "start"))) return;
+        }
         if (this.config) {
           const d = await this.call(["json"]);
           if (d.ok) {
@@ -127,6 +134,29 @@ export default class HarnessOverview extends View {
       this.loading = false;
       this.loadedAt = Date.now();
       cx.notify();
+    });
+  }
+
+  // Runs an openPlan's Herdr commands; closes this dialog when it says so (true then).
+  follow(plan) {
+    for (const [name, args] of plan.run) run(name, args);
+    if (plan.close) this.dismiss();
+    return plan.close;
+  }
+
+  // Dock / Undock: save the choice in config.json ("open"), so the next ⌘⇧H follows it, then move.
+  place(why, cx) {
+    const plan = openPlan(this.config, boardMode(props()), shared("layout"), why);
+    cx.spawn(async () => {
+      const path = `${appHome()}/${CONFIG_PATH}`;
+      try {
+        const text = await readTextFile(path);
+        const next = withOpen(text, plan.save);
+        if (next) await writeTextFile(path, next, text);
+      } catch (e) {
+        this.fail(`could not save "open": ${plan.save} in ${path}: ${e?.message ?? e}`);
+      }
+      this.follow(plan);
     });
   }
 
@@ -252,7 +282,8 @@ export default class HarnessOverview extends View {
   // `acts`: the card's buttons, shown in the reader too (see readerActs). `always`: show "more" even
   // when the text isn't cut (a question card's preview: the thread holds more).
   body(t, id, md, sessions = [], size = 12, title = "", whole = null, { acts = null, always = false } = {}) {
-    const { full, text, cut } = shortText(md ?? "", sessions.map((s) => s.address).join("\n"));
+    const addrs = sessions.map((s) => s.address).join("\n");
+    const { text, cut } = shortText(md ?? "", addrs);
     return v_flex().id(`${id}-body`).w_full().min_w(0).text_size(size).text_color(t.foreground)
       // Not while the reader is open: a selection spans every selectable text under the drag,
       // so a drag in the reader also picked up the cards behind it.
@@ -260,7 +291,7 @@ export default class HarnessOverview extends View {
         .on_link_click((url, _cx) => this.openLink(url)))
       .when(cut || always, (el) => el.child(div().id(`${id}-more`).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Read it all")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.openReader(shortTitle(title), whole ? whole() : formatText(full), acts, cx); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.openReader(shortTitle(title), whole ? whole() : formatText(fullText(md ?? "", addrs)), acts, cx); })
         .child("more")));
   }
 
@@ -605,6 +636,13 @@ export default class HarnessOverview extends View {
       .when(last < 0 && batchBtns.length > 0, (el) => el.child(h_flex().gap(6).items_center().child(div().flex_1()).children(batchBtns)));
   }
 
+  // A column's cards, the first CAP unless you asked for all, then a "Show all (N more)" button.
+  cards(t, key, list, render) {
+    const { shown, hidden } = capped(list, this.showAll[key]);
+    return [...shown.map(render), ...(hidden ? [h_flex().id(`all-${key}`).child(this.btn(t, `all-${key}-btn`, `Show all (${hidden} more)`,
+      (cx) => { this.showAll = { ...this.showAll, [key]: true }; cx.notify(); }, { tip: "The board draws the first cards of a column; this draws the rest" }))] : [])];
+  }
+
   column(t, id, title, count, color, children, { width, empty = "Nothing here" } = {}) {
     return v_flex().id(`col-${id}`).when(Boolean(width), (el) => el.w(width).flex_none()).when(!width, (el) => el.flex_1()).min_w(0).min_h(0)
       .rounded(10).bg(t.chrome).border(1).border_color(t.border)
@@ -810,7 +848,7 @@ export default class HarnessOverview extends View {
       .child(line(`The config file is absent (or names no "command"): ${appHome()}/${CONFIG_PATH}`))
       .child(line("Create it with the command that prints your board. To try the page with made-up data:"))
       .child(mono(`{ "command": "python3 ${appHome()}/mods/harness-overview/example/board.py", "every": 120 }`))
-      .child(line('Optional "on": a machine to run the command on. Edits are read the next time the page opens or refreshes.'))
+      .child(line('Optional "on": a machine to run the command on. Optional "open": "dialog" (default) or "docked" (⌘⇧H shows the Harness board tab over the main area of "docked_layout", default agent-deck; Undock shows the Terminals tab, or switches to "layout" when that differs); the Dock / Undock buttons set it. Edits are read the next time the page opens or refreshes.'))
       .child(div().pt(6).text_size(13).font_semibold().text_color(t.foreground).child("What the script delivers"))
       .child(line("`<command> json` prints one JSON object (exit 0) with:"))
       .child(mono('{ "ok": true, "at": ISO time, "source": text, "manager": {address, status},\n  "sections": [{ "column": "Urgent" | "Decide" | "Ready to merge" | "On review" | "FYI", "items": [card] }],\n  "tasks": [{ task, title, state, column: "Active" | "Waiting on you" | "Blocked" | "Closed", sessions, last, block?: {reason, since, by, pending} }],\n  "batches": [{ sent, status: "waiting" | "answered" | "ok-sent" | "accepted", entries: [{ key, name, where, questions, answers, draft }] }],\n  "blocked": [{ address, task }], "draft": [note],\n  "stats": [{ task, human, review, progress, blocked, closed }] (lists of subtask IDs) }'))
@@ -821,6 +859,7 @@ export default class HarnessOverview extends View {
 
   render(cx) {
     const t = theme();
+    const mode = boardMode(props());
     const d = this.config === null ? null : this.data; // no config: no stale board either
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
     const keep = (x) => keepTask(this.taskFilter, x) && matches(words, x);
@@ -851,8 +890,11 @@ export default class HarnessOverview extends View {
       .when(Boolean(d), (el) => el.child(this.btn(t, "drafts-btn", `Drafts (${draftN})`, (cx) => { this.showDrafts = true; this.taskMenu = false; cx.notify(); },
         { primary: draftN > 0, tip: "See, edit and send your saved drafts" })))
       .when(Boolean(this.config), (el) => el.child(this.btn(t, "refresh", this.loading ? "Reading…" : "Refresh", (cx) => this.load(cx), { disabled: this.loading })))
-      .child(div().id("close").p(4).rounded(4).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Close (Esc)").on_click(() => this.dismiss()).child(svg("mods/workspace-chrome/x.svg").size(14)));
+      .when(Boolean(this.config), (el) => el.child(mode === "dialog"
+        ? this.btn(t, "dock", "Dock", (cx) => this.place("dock", cx), { tip: `Show the board as a tab of the ${this.config.dockedLayout} layout from now on (config.json "open": "docked")` })
+        : this.btn(t, "undock", "Undock", (cx) => this.place("undock", cx), { tip: `Back to ${this.config.layout}; ⌘⇧H opens the board as a dialog again (config.json "open": "dialog")` })))
+      .when(mode === "dialog", (el) => el.child(div().id("close").p(4).rounded(4).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Close (Esc)").on_click(() => this.dismiss()).child(svg("mods/workspace-chrome/x.svg").size(14))));
 
     const root = v_flex().relative().size_full().min_h(0).bg(t.background ?? t.chrome)
       // Esc in a dialog overlay is Herdr's `overlay.close`, a key binding that runs before key
@@ -907,7 +949,7 @@ export default class HarnessOverview extends View {
     const nAsked = c.asked.length + threads.length;
     const askedRow = nAsked === 0 ? [] : [v_flex().id("asked").flex_none().gap(8)
       .child(div().px(2).text_size(11).font_semibold().text_color(t.dim).child(`Waiting harness ${nAsked}`))
-      .children(c.asked.map((i) => this.card(t, i)))
+      .children(this.cards(t, "asked", c.asked, (i) => this.card(t, i)))
       .children(threads.map((b) => this.batchCard(t, b, known)))];
     // FYI and ACKs fold away; a search that matches cards in them unrolls them (folded).
     const ackFold = folded("ACKs", this.showAcks, words.length > 0, acks.acked.length);
@@ -916,19 +958,19 @@ export default class HarnessOverview extends View {
     const closedToggle = this.btn(t, "closed", closedFold.label, (cx) => { this.showClosed = !this.showClosed; cx.notify(); },
       { disabled: closedFold.locked, tip: closedFold.locked ? "Shown while your search matches them" : "Done and closed subtasks: press one for Details" });
     const closedRows = c.closed.length === 0 ? [] : [h_flex().id("closed-row").child(closedToggle),
-      ...(closedFold.show ? c.closed.map((x) => this.closedRow(t, x)) : [])];
+      ...(closedFold.show ? this.cards(t, "closed", c.closed, (x) => this.closedRow(t, x)) : [])];
     const ackToggle = this.btn(t, "acks", ackFold.label, (cx) => { this.showAcks = !this.showAcks; cx.notify(); },
       { disabled: ackFold.locked, tip: ackFold.locked ? "Shown while your search matches them" : "Answers you ACKed: read, nothing sent" });
     const fyiToggle = this.btn(t, "fyi", fyiFold.label, (cx) => { this.showFyi = !this.showFyi; cx.notify(); },
       { disabled: fyiFold.locked, tip: fyiFold.locked ? "Shown while your search matches them" : undefined });
 
     return root.child(h_flex().id("body").flex_1().min_h(0).p(12).gap(10).items_stretch()
-      .child(this.column(t, "needs", "Needs you", c.needs.length, t.blocked, c.needs.map((i) => this.card(t, i))))
-      .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, c.reviews.map((i) => this.card(t, i))))
+      .child(this.column(t, "needs", "Needs you", c.needs.length, t.blocked, this.cards(t, "needs", c.needs, (i) => this.card(t, i))))
+      .child(this.column(t, "reviews", "Reviews", c.reviews.length, t.working, this.cards(t, "reviews", c.reviews, (i) => this.card(t, i))))
       .child(this.column(t, "progress", "In progress", c.tasks.length + nAsked, t.ansi2 ?? t.accent,
-        [...blockedRow, ...askedRow, ...c.tasks.map((x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? [...c.fyi.map((i) => this.card(t, i)), ...closedRows] : []),
+        [...blockedRow, ...askedRow, ...this.cards(t, "progress", c.tasks, (x) => this.taskCard(t, x)), h_flex().id("fyi-row").child(fyiToggle), ...(fyiFold.show ? [...this.cards(t, "fyi", c.fyi, (i) => this.card(t, i)), ...closedRows] : []),
           ...(acks.acked.length ? [h_flex().id("acks-row").child(ackToggle), ...(ackFold.show ? acks.acked.map((b) => this.batchCard(t, b, known, true)) : [])] : [])]))
-      .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, c.parked.map((x) => this.parkedCard(t, x)),
+      .child(this.column(t, "parked", "Blocked", c.parked.length, t.ansi3 ?? t.blocked, this.cards(t, "parked", c.parked, (x) => this.parkedCard(t, x)),
         { empty: "Nothing blocked" })))
       .when(this.showDrafts, (el) => el.child(this.draftsDialog(t, d)))
       .when(this.showStats, (el) => el.child(this.statsDialog(t, d)))

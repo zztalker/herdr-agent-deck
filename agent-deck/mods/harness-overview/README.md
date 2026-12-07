@@ -15,6 +15,7 @@ Name the script in `~/.config/herdr-app/data/harness-overview/config.json`. That
 - `command`: run through `sh -c`, so `~` and `PATH` work. Arguments are added as separate words and never re-read by the shell.
 - `every`: seconds between refreshes while the page is open (default 120, at least 30). It also refreshes after every button and on **Refresh**. The timed refresh waits while you type an answer or a message, or read a text in the reader, so your place in it stays put, and runs once you close it.
 - `on` (optional): a machine name from `hc machine ls` to run the command on.
+- `open` (optional): where ⌘⇧H shows the board. `"dialog"` (default) opens it over everything. `"docked"` selects the **Harness board** tab over the main area and closes the dialog. The tab is in `agent-deck`, or in the layout named by `docked_layout`, which ⌘⇧H switches to first. **Dock** in the dialog and **Undock** in the tab write this field for you and move there. Undock shows the **Terminals** tab, or switches to `layout` when that is a different layout, and opens the dialog. The commands `harness-overview.dock` and `.undock` do the same, so keys can be bound to them.
 
 Without the file, or without `command`, the page says the config is absent, shows this format, and runs nothing.
 
@@ -90,6 +91,10 @@ The filter box matches every word against ids, groups, text, tasks, sessions and
 **Esc** closes the innermost thing open: an answer box in the reader, the reader, the Message dialog, the Task menu, the Drafts dialog (its edit box first), the Harness view, the answer box, the filter, and only then the board.
 
 **ACK** on an answered batch means you read it and need nothing more, and tells nobody: unlike **OK**, it runs no command. The batch moves behind an `ACKs (N)` toggle at the foot of In progress (like FYI), where **Un-ACK** brings it back. A search that matches ACKed batches shows them. The page keeps the ACKs itself (its local storage, this computer only), by batch and its number of answers, so a new answer on an ACKed batch shows it again.
+
+**Where it lives:** the ⌘⇧H dialog, or the **Harness board** tab of the `agent-deck` layout (no × or Esc-close there: the tab strip switches back to Terminals). You choose with `open` in the config, or with Dock / Undock. A floating Herdr window (`openOverlay` kind `window`) was tried and dropped: it stopped rendering the whole board (about 100 cards, "This view could not be re-rendered… interrupted") and worked only filtered to one task.
+
+**Long boards:** each list (Needs you, Reviews, Waiting harness, In progress, Blocked, FYI, Closed) draws its first 15 cards, then a **Show all (N more)** button, because Herdr limits how long a render may take. A card links only the head of its text for its preview; **more** links the whole text.
 
 **Errors** from a button show as a toast; clicking it copies the error (it sends `harness-overview.copy-error`, which copies the last error). Clicking a refresh error in the header copies it too.
 

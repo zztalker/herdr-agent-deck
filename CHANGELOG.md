@@ -5,6 +5,13 @@ What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 ## 2026-12-07
 
 ### Fixed
+- **Harness board, docked tab "could not be rendered… interrupted":** after **Dock**, Herdr stopped the tab's first render, partway through linking card texts. Cards keep their whole story now: 136 texts, 250k characters, the longest 28k. A docked block also gets less render time than the ⌘⇧H dialog. Now a card links and repairs only the head of its text, enough for its 140-character preview; the whole text is linked when **more** opens it. Each list draws its first 15 cards, followed by **Show all (N more)**. Search and the task filter still cover every card. Tests: `preview`, `capped` in `board.test.mjs`.
+
+### Added
+- **Harness board, dialog or docked, your choice:** a new `open` setting in `config.json`, `"dialog"` (default) or `"docked"`, decides where ⌘⇧H shows the board. In docked mode it selects the Harness board tab and closes the dialog. **Dock** in the dialog and **Undock** in the tab save the setting and move there. The commands `harness-overview.dock` and `.undock` do the same, for keys. `docked_layout` and `layout` can name other layouts (both default to `agent-deck`). Tests: `parseConfig`, `withOpen`, `openPlan` in `board.test.mjs`.
+- **Harness board as a docked tab:** the `agent-deck` layout now has **Terminals | Harness board** tabs over the main area. The board stays open next to your work, and the tab strip switches between the two. In the tab the board has no close button. A floating window was tried first and dropped: Herdr stopped rendering the full board in a window. Test: `boardMode` in `board.test.mjs`.
+
+### Fixed
 - **Harness board, questions answered by a state change:** INF-7, 9, 11, 12, 14, RR-TOK, HAR-8/9 and ER-15/18 sat under Waiting harness for days. The manager had answered by moving each subtask to on-review or needs-decision with a note, and wrote no answer file. Such a move, after your newest question and with no newer outbox message, now counts as the answer, and the note shows on the card. INF-6 and INF-10, which you closed with OK after asking, now go to Closed. Tests: `InboxThreads` in `test_hboard.py`.
 
 ### Changed

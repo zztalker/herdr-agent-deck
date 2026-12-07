@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -14,7 +14,11 @@ test("no file, bad JSON or no command: no board", () => {
 });
 
 test("command with defaults; every is clamped to at least 30 s", () => {
-  assert.deepEqual(parseConfig('{"command": "python3 ~/h/hboard.py"}'), { command: "python3 ~/h/hboard.py", every: 120, on: null });
+  assert.deepEqual(parseConfig('{"command": "python3 ~/h/hboard.py"}'), { command: "python3 ~/h/hboard.py", every: 120, on: null,
+    open: "dialog", dockedLayout: "agent-deck", layout: "agent-deck" });
+  const c = parseConfig('{"command": "x", "open": "docked", "docked_layout": "my-docked", "layout": "my-main"}');
+  assert.deepEqual([c.open, c.dockedLayout, c.layout], ["docked", "my-docked", "my-main"]);
+  assert.equal(parseConfig('{"command": "x", "open": "floating"}').open, "dialog"); // unknown: the dialog
   assert.equal(parseConfig('{"command": "x", "every": 5}').every, 30);
   assert.equal(parseConfig('{"command": "x", "every": "soon"}').every, 120);
   assert.equal(parseConfig('{"command": "x", "on": "vm"}').on, "vm");
@@ -587,4 +591,73 @@ test("an error toast says it copies and clicking it sends copy-error to this mod
   assert.deepEqual(n.action, { name: "harness-overview.copy-error" });
   assert.equal(errorToast("").body, "failed");
   assert.equal(errorToast(undefined).body, "failed");
+});
+
+// --- where the board lives: dialog, floating window, docked tab ------------------------------------
+
+test("the board knows where it lives: the ⌘⇧H dialog or the Harness board tab of agent-deck", () => {
+  assert.equal(boardMode({ overlay: "o1" }), "dialog");
+  assert.equal(boardMode({}), "docked");
+  assert.equal(boardMode(undefined), "docked");
+});
+
+// --- open: dialog or docked (config.json "open") ---------------------------------------------------
+
+test("withOpen saves the choice and keeps the rest of config.json", () => {
+  const text = '{ "command": "python3 ~/h/hboard.py", "every": 120 }';
+  assert.deepEqual(JSON.parse(withOpen(text, "docked")), { command: "python3 ~/h/hboard.py", every: 120, open: "docked" });
+  assert.equal(JSON.parse(withOpen(withOpen(text, "docked"), "dialog")).open, "dialog");
+  assert.equal(withOpen("{nope", "docked"), null);
+});
+
+test("openPlan: one layout (agent-deck holds the tab): Dock and Undock switch tabs, not layouts", () => {
+  const cfg = { open: "docked", dockedLayout: "agent-deck", layout: "agent-deck" };
+  const tab = (child) => ["layout.select", { stack: DOCK.stack, child }];
+  assert.deepEqual(openPlan(cfg, "dialog", "agent-deck", "start"), { run: [tab(DOCK.child)], close: true });
+  assert.deepEqual(openPlan(cfg, "dialog", "agent-deck", "dock"), { run: [tab(DOCK.child)], close: true, save: "docked" });
+  assert.deepEqual(openPlan(cfg, "docked", "agent-deck", "undock"),
+    { run: [tab(DOCK.main), ["mod.open", { name: "harness-overview" }]], close: false, save: "dialog" });
+});
+
+test("openPlan: two layouts (docked_layout set to another one): Dock and Undock switch layouts", () => {
+  const cfg = { open: "docked", dockedLayout: "my-docked", layout: "agent-deck" };
+  const tab = ["layout.select", { stack: DOCK.stack, child: DOCK.child }];
+  // ⌘⇧H with "docked": go to the tab, close the dialog
+  assert.deepEqual(openPlan(cfg, "dialog", "agent-deck", "start"),
+    { run: [["layout.switch", { name: "my-docked" }], tab], close: true });
+  assert.deepEqual(openPlan(cfg, "dialog", "my-docked", "start"), { run: [tab], close: true });
+  // with "dialog" (or already docked as a tab) nothing happens
+  assert.deepEqual(openPlan({ ...cfg, open: "dialog" }, "dialog", "agent-deck", "start"), { run: [], close: false });
+  assert.deepEqual(openPlan(cfg, "docked", "my-docked", "start"), { run: [], close: false });
+  // Dock (in the dialog) and Undock (in the tab)
+  assert.deepEqual(openPlan(cfg, "dialog", "agent-deck", "dock"), { run: [["layout.switch", { name: "my-docked" }], tab], close: true, save: "docked" });
+  assert.deepEqual(openPlan(cfg, "docked", "my-docked", "undock"),
+    { run: [["layout.switch", { name: "agent-deck" }], ["mod.open", { name: "harness-overview" }]], close: false, save: "dialog" });
+});
+
+// --- a card's preview: link only what it shows -------------------------------------------------------
+
+test("preview links and cuts only the head of a long text, the same as linking it all", () => {
+  const sessions = [{ address: "ai-ws/t6" }];
+  const url = "https://gitlab.corp.cloudlinux.com/defence360/rustbolit/-/merge_requests/1105";
+  const long = `**2026-12-07 10:20 UTC · decision**\n\n[CS-21] from ai-ws/t6: ${url} rebased; t6 waits ` + "word ".repeat(6000);
+  const whole = cutMarkdown(linkify(long, sessions), 140);
+  assert.deepEqual(preview(long, sessions, 140), whole);
+  assert.equal(preview(long, sessions, 140).cut, true);
+  // an excerpt cut inside a link is repaired in the head (repairCut runs there, not on the whole text)
+  assert.equal(preview("see [the plan](https://x/pl", sessions, 140).text, "see the plan…");
+  // short texts are linked whole and not cut
+  assert.deepEqual(preview(`see ${url}`, sessions, 140), { text: linkify(`see ${url}`, sessions), cut: false });
+  // the head never ends inside a bare URL
+  const edge = "x".repeat(1495) + " " + url + " tail";
+  assert.ok(!preview(edge, sessions, 5000).text.includes("](https://gitlab.corp.cloudlinux.com/defence360/rustbolit/-/merge_req)"));
+  assert.equal(preview(edge, sessions, 5000).cut, true);
+});
+
+test("capped: a column renders its first CAP cards until you ask for all", () => {
+  const list = Array.from({ length: 40 }, (_, i) => i);
+  assert.deepEqual(capped(list, false), { shown: list.slice(0, CAP), hidden: 40 - CAP });
+  assert.deepEqual(capped(list, true), { shown: list, hidden: 0 });
+  assert.deepEqual(capped([1, 2], false), { shown: [1, 2], hidden: 0 });
+  assert.ok(CAP >= 10 && CAP <= 20);
 });

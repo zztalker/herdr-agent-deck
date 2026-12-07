@@ -11,7 +11,12 @@ export function parseConfig(text) {
   const command = typeof c?.command === "string" ? c.command.trim() : "";
   if (!command) return null;
   const every = Number.isFinite(c.every) ? Math.max(30, c.every) : EVERY;
-  return { command, every, on: typeof c.on === "string" && c.on ? c.on : null };
+  const name = (v, d) => (typeof v === "string" && v.trim() ? v.trim() : d);
+  return { command, every, on: typeof c.on === "string" && c.on ? c.on : null,
+    // where ⌘⇧H shows the board: "dialog" (default) or "docked" (the Harness board tab of dockedLayout);
+    // Undock goes back to `layout`
+    open: c.open === "docked" ? "docked" : "dialog",
+    dockedLayout: name(c.docked_layout, "agent-deck"), layout: name(c.layout, "agent-deck") };
 }
 
 // `sh` arguments: the command as written (so `~` and PATH work), every argument as its own word.
@@ -490,4 +495,62 @@ export function statsTable(data) {
 export function errorToast(text) {
   return { title: "Harness: click to copy the error", body: text || "failed", level: "error", timeout: 15000,
     action: { name: "harness-overview.copy-error" } };
+}
+
+// --- where the board lives -----------------------------------------------------------------------
+
+// "dialog": opened by ⌘⇧H (an overlay); "docked": a block in a layout (agent-deck's Harness board
+// tab), which has no overlay to close. (A floating Herdr window was tried on 2026-12-07: it stops rendering
+// the whole board, about 100 cards, and works only filtered to one task.)
+export function boardMode(p) {
+  return p?.overlay ? "dialog" : "docked";
+}
+
+// The stack over the main area and its two tabs (layouts/agent-deck.json): Terminals and Harness board.
+export const DOCK = { stack: "work-stack", child: "harness-tab", main: "main" };
+
+// config.json text with "open" set, the rest kept; null when the text isn't JSON.
+export function withOpen(text, open) {
+  let c;
+  try { c = JSON.parse(text ?? ""); } catch { return null; }
+  return JSON.stringify({ ...c, open }, null, 2) + "\n";
+}
+
+// What to do: `why` "start" (the board just loaded its config), "dock" or "undock" (the buttons).
+// run: Herdr commands in order; close: close this dialog; save: the "open" to write to config.json.
+export function openPlan(cfg, mode, current, why) {
+  const tab = ["layout.select", { stack: DOCK.stack, child: DOCK.child }];
+  const toDock = [...(current === cfg.dockedLayout ? [] : [["layout.switch", { name: cfg.dockedLayout }]]), tab];
+  if (why === "dock") return { run: toDock, close: true, save: "docked" };
+  // Undock: back to the terminals (their tab when the board's layout is the same one), then the dialog
+  const back = cfg.layout === cfg.dockedLayout ? ["layout.select", { stack: DOCK.stack, child: DOCK.main }] : ["layout.switch", { name: cfg.layout }];
+  if (why === "undock") return { run: [back, ["mod.open", { name: "harness-overview" }]], close: false, save: "dialog" };
+  if (mode === "dialog" && cfg.open === "docked") return { run: toDock, close: true };
+  return { run: [], close: false };
+}
+
+// --- a card's preview ----------------------------------------------------------------------------
+
+// A card shows the first `n` visible characters of its text, linked. Cards keep their whole story now
+// (one is 28k characters, all of them 250k), and linking every text whole made the first render of a
+// docked board run out of time ("interrupted" in linkify). So only a head is linked: up to the first
+// whitespace after `head` characters, which never ends inside a bare URL. The whole text is linked when
+// "more" opens it. {text, cut}
+export function preview(md, sessions, n, head = 1500) {
+  const text = md ?? "";
+  if (text.length <= head) return cutMarkdown(linkify(repairCut(text), sessions), n);
+  const ws = text.slice(head).search(/\s/);
+  const end = ws < 0 ? text.length : head + ws;
+  const r = cutMarkdown(linkify(repairCut(text.slice(0, end)), sessions), n);
+  if (r.cut || end === text.length) return { text: r.text, cut: r.cut || end < text.length };
+  let t = r.text.trimEnd();
+  if ((t.match(/\*\*/g) ?? []).length % 2) t += "**";
+  return { text: t + "…", cut: true };
+}
+
+// Cards a column renders before "Show all": a docked board (a layout block) gets less time per render
+// than the ⌘⇧H dialog, and all ~140 cards at once ran out of it ("interrupted"). {shown, hidden}
+export const CAP = 15;
+export function capped(list, all) {
+  return all || list.length <= CAP ? { shown: list, hidden: 0 } : { shown: list.slice(0, CAP), hidden: list.length - CAP };
 }
