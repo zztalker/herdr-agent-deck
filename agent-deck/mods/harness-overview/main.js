@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, openOverlay, notify, appHome, readTextFile, writeTextFile, shared, setShared, layout, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, detailActs } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -237,8 +237,15 @@ export default class HarnessOverview extends View {
   }
 
   // Markdown with clickable links (see openLink).
+  // A web link asks only on ⌘-click (see linkPress): the release is judged a moment after the click,
+  // whichever of the two Herdr delivers first.
   linkText(id, md, selectable) {
-    return TextView.markdown(id, md).selectable(selectable).w_full().on_link_click((url, cx) => this.openLink(url, cx));
+    return div().id(`${id}-up`).w_full()
+      .on_window_mouse_up("left", (e) => { this.release = { modifiers: e.modifiers, at: Date.now() }; })
+      .child(TextView.markdown(id, md).selectable(selectable).w_full().on_link_click((url, cx) => {
+        if (!/^https?:/i.test(url)) return this.openLink(url, cx);
+        cx.timer.after(50, (cx) => { if (linkPress(this.release, Date.now(), MAC)) this.openLink(url, cx); });
+      }));
   }
 
   setTaskFilter(value, cx) {
@@ -284,8 +291,8 @@ export default class HarnessOverview extends View {
   linkChip(t, id, url) {
     const short = url.replace(/^https?:\/\/(www\.)?/, "").replace(/^([^/]+)\/.*?([^/]+\/[^/]+)$/, "$1/…/$2");
     return div().id(id).flex_none().max_w(260).truncate().px(5).py(1).rounded(4).text_size(10.5).text_color(t.accent).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).tooltip(url)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.openLink(url, cx); })
+      .hover((s) => s.bg(t.hover)).tooltip(`${url} — ⌘-click for Open / Copy / Show`)
+      .on_click((e, cx) => { cx.stop_propagation(); if (linkPress({ modifiers: e.modifiers, at: Date.now() }, Date.now(), MAC)) this.openLink(url, cx); })
       .child(short);
   }
 
@@ -639,7 +646,7 @@ export default class HarnessOverview extends View {
     const isUrl = /^https?:\/\//.test(name ?? "");
     return div().id(id).flex_shrink_1().min_w(0).max_w(maxW).truncate().font_semibold().text_size(12).text_color(isUrl ? t.accent : t.foreground)
       .tooltip(name ?? "")
-      .when(isUrl, (el) => el.cursor_pointer().hover((s) => s.underline()).on_click((_e, cx) => { cx.stop_propagation(); this.openLink(name); }))
+      .when(isUrl, (el) => el.cursor_pointer().hover((s) => s.underline()).on_click((e, cx) => { cx.stop_propagation(); if (linkPress({ modifiers: e.modifiers, at: Date.now() }, Date.now(), MAC)) this.openLink(name, cx); }))
       .child(label ?? shortTitle(name));
   }
 
@@ -766,7 +773,7 @@ export default class HarnessOverview extends View {
     cx.notify();
   }
 
-  // The Message dialog: a note to the manager now (`tell`), "for <task>: " in front when a task is picked.
+  // The Message dialog: a note to the manager now (`tell`), "for <task>: " in front; a task is required.
   messageDialog(t, d) {
     const m = this.message;
     const close = (cx) => { this.message = null; this.focus.focus(); cx.notify(); };
@@ -778,6 +785,7 @@ export default class HarnessOverview extends View {
     const tasks = taskOptions(d).tasks.map(([k]) => k);
     if (m.task && !tasks.includes(m.task)) tasks.unshift(m.task);
     const send = (cx) => {
+      if (!m.task) return notify({ title: "Pick a task", body: "A message becomes a new subtask of the task it is for", level: "warning", timeout: 4000 });
       const text = messageText(m.task, this.messageText.value());
       if (!text) return;
       this.act("tell", ["tell", text], cx, () => { this.message = null; this.messageText.set_value(""); return "Sent to the manager"; });
@@ -794,15 +802,14 @@ export default class HarnessOverview extends View {
       .child(v_flex().id("msg-body").flex_1().min_h(0).p(16).gap(10).overflow_y_scrollbar()
         .child(h_flex().flex_wrap().gap(4).items_center()
           .child(div().flex_none().pr(4).text_size(11.5).text_color(t.dim).child("For"))
-          .child(pick("none", null, "No task"))
           .children(tasks.map((k, i) => pick(i, k, k))))
         .child(Textarea.new(this.messageText).w_full().flex_none().text_size(12.5).rounded(6).border(1).border_color(t.accent).bg(t.chrome).p(8))
         .child(div().text_size(11).text_color(t.dim).whitespace_normal()
-          .child(m.task ? `Goes as "for ${m.task}: …", now, with hc send. Not sent while the manager waits on a dialog.` : "Goes as written, now, with hc send. Not sent while the manager waits on a dialog.")))
+          .child(m.task ? `Goes as "for ${m.task}: …", now: the manager files it as a new subtask of ${m.task}. One message per subtask.` : "Pick the task it is for: the manager files a message as a new subtask of that task.")))
       .child(h_flex().h(48).flex_none().px(16).gap(8).items_center().border_t(1).border_color(t.border)
         .child(div().flex_1())
         .child(this.btn(t, "msg-cancel", "Cancel", (cx) => close(cx)))
-        .child(this.btn(t, "msg-send", this.busy === "tell" ? "Sending…" : "Send", (cx) => send(cx), { primary: true, disabled: Boolean(this.busy) })));
+        .child(this.btn(t, "msg-send", this.busy === "tell" ? "Sending…" : "Send", (cx) => send(cx), { primary: true, disabled: Boolean(this.busy) || !m.task, tip: m.task ? undefined : "Pick a task first" })));
     return div().id("message-backdrop").absolute().inset_0().flex().items_center().justify_center().p(40).bg("#00000099")
       .on_click((_e, cx) => close(cx))
       .child(panel);

@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, detailActs } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -412,7 +412,7 @@ test("Esc closes the innermost thing first, the board last", () => {
 
 test("a message to the manager says which task it is for", () => {
   assert.equal(messageText("release", "  hold the tag \n"), "for release: hold the tag");
-  assert.equal(messageText(null, "hello"), "hello", "no task: the text as written");
+  assert.equal(messageText(null, "hello"), "", "no task: nothing to send (harness 04e3437: a Message must name a task)");
   assert.equal(messageText("release", "   "), "", "nothing to send");
 });
 
@@ -699,4 +699,15 @@ test("linkMenu: a web link opens the link-actions menu at the pointer, as a ⌘-
 
 test("detailActs: Details asks its subtask's agent through the subtask's key", () => {
   assert.deepEqual(detailActs("INF-7"), { ask: { key: "subtask|INF-7", label: "Question", title: "INF-7" } });
+});
+
+test("linkPress: a web link asks only on a ⌘-click (Ctrl-click off macOS), judged by the release just seen", () => {
+  const cmd = { platform: true, control: false }, ctrl = { platform: false, control: true }, none = { platform: false, control: false };
+  assert.equal(linkPress({ modifiers: cmd, at: 1000 }, 1200, true), true);
+  assert.equal(linkPress({ modifiers: none, at: 1000 }, 1200, true), false);
+  assert.equal(linkPress({ modifiers: ctrl, at: 1000 }, 1200, true), false);
+  assert.equal(linkPress({ modifiers: ctrl, at: 1000 }, 1200, false), true);
+  assert.equal(linkPress({ modifiers: cmd, at: 1000 }, 1200, false), false);
+  assert.equal(linkPress({ modifiers: cmd, at: 1000 }, 4000, true), false, "an old release");
+  assert.equal(linkPress(null, 1200, true), false, "no release seen");
 });

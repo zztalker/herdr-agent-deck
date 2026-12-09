@@ -117,8 +117,15 @@ export function linkify(md, sessions) {
 }
 
 // A web link in card text, the reader or the Details tab asks what to do with it (Open / Copy / Show)
-// through Herdr's link-actions menu, as a ⌘-clicked terminal link does. TextView's link callback
-// carries no modifiers, so a plain click opens the menu.
+// through Herdr's link-actions menu, as a ⌘-clicked terminal link does.
+// Only on a ⌘-click (Ctrl-click off macOS), as in a terminal. TextView's link callback carries no
+// modifiers and swallows the press, so the window's mouse release is recorded ({modifiers, at})
+// and judged here.
+export function linkPress(release, now, mac) {
+  if (!release || now - release.at > 2000) return false;
+  return Boolean(mac ? release.modifiers?.platform : release.modifiers?.control);
+}
+
 export function linkMenu(url) {
   return { mod: "link-actions", kind: "popup", at: "pointer", width: 320, height: 150,
     props: { view: "menu", link: { kind: "url", raw: url, url },
@@ -371,11 +378,11 @@ export function escapeStep(s) {
 
 // --- the Message button ------------------------------------------------------------------------
 
-// What `tell` sends: "for <task>: <text>", or the text alone with no task; "" when there's nothing.
+// What `tell` sends: "for <task>: <text>"; "" with no task or no text.
 export function messageText(task, text) {
   const body = (text ?? "").trim();
-  if (!body) return "";
-  return task ? `for ${task}: ${body}` : body;
+  // A Message must name a task: the manager files it as a new subtask of it (harness 04e3437).
+  return task && body ? `for ${task}: ${body}` : "";
 }
 
 // The task the Message dialog starts on: the one the board shows, else none.

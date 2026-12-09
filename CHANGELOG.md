@@ -2,7 +2,15 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-08
+
+### Changed
+- **Harness board, Message needs a task:** harness `04e3437` rejects a Message with no task, because a task-less one used to land in an inbox file nobody reads. The Message dialog has no **No task** choice now, and **Send** stays off until a task is picked. The manager files each message as a new subtask of that task. Test: `messageText` in `board.test.mjs`.
+
 ## 2026-12-07
+
+### Fixed
+- **Harness board, links asked on every click:** the Open / Copy / Show menu came up on a plain click too, because Herdr's text view reports a link click without its modifier keys. Now it shows only on ⌘-click (Ctrl-click off macOS), as in a terminal; the window's mouse release, which carries the keys, is checked. The same goes for link chips and URL titles. Session and result links still act on any click. Test: `linkPress` in `board.test.mjs`.
 
 ### Added
 - **Harness board, links ask what to do:** a web link in card text, the reader or the docked Details tab opens Herdr's link-actions menu (Open / Copy / Show), the menu a ⌘-clicked terminal link shows. Before, it opened in the browser at once. Herdr's text view doesn't say whether ⌘ was held, so a plain click opens the menu. Session and result links still act at once. Test: `linkMenu` in `board.test.mjs`.

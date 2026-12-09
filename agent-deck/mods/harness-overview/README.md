@@ -1,6 +1,6 @@
 # harness-overview
 
-A full-window board for the work your agents do: what needs you, what is on review, tasks in progress, what you blocked, sessions waiting on a dialog, and your questions with their answers. You answer a card from the board: **Send** sends it now, **Save draft** keeps it to send later. **Message**, beside the manager in the header, writes to the manager about anything.
+A full-window board for the work your agents do: what needs you, what is on review, tasks in progress, what you blocked, sessions waiting on a dialog, and your questions with their answers. You answer a card from the board: **Send** sends it now, **Save draft** keeps it to send later. **Message**, beside the manager in the header, writes to the manager: a new subtask of a task you pick.
 
 The data comes from a script of yours. Herdr only shows it and runs the script's commands when you press a button. Open it with `⌘⇧H` or the board icon beside the Overview icon at the foot of the Agents column.
 
@@ -63,7 +63,7 @@ A Needs-you or Reviews card with a `question` status other than `answered` (you 
 | --- | --- |
 | `qkey` | Unique key; the buttons pass it back as `KEY`. |
 | `id`, `group` | Title line: the id, else the first bold or link text in `text`, else the group, else the column; the group dimmed beside it. |
-| `text` | Markdown, shown as such. Links, bare URLs (named as people name them: `app!183`, `tool#12`, `app job 4506831`, `ABC-123`, else host/…/last part) and the card's session addresses are clickable, here, in the reader and in the Details tab. A web link opens Herdr's link-actions menu (Open / Copy / Show), as a ⌘-clicked terminal link does (a session goes to it; so does `tN` or `other-name/tN` when exactly one listed session ends in `/tN`). Cut at about 140 visible characters so cards stay small; "more" opens the whole text, formatted, in a reader window (see **Reader** below). |
+| `text` | Markdown, shown as such. Links, bare URLs (named as people name them: `app!183`, `tool#12`, `app job 4506831`, `ABC-123`, else host/…/last part) and the card's session addresses are clickable, here, in the reader and in the Details tab. A web link, ⌘-clicked (Ctrl-clicked off macOS), opens Herdr's link-actions menu (Open / Copy / Show), as in a terminal; a plain click on it does nothing, so text can be selected (a session goes to it; so does `tN` or `other-name/tN` when exactly one listed session ends in `/tN`). Cut at about 140 visible characters so cards stay small; "more" opens the whole text, formatted, in a reader window (see **Reader** below). |
 | `age`, `due`, `rec` | Optional: "16h" at the right, a `due 2026-01-07` chip, a `★ recommendation` line. |
 | `tasks` | Task names, as chips. |
 | `sessions` | `[{ "address": "vm/t2", "status": "blocked" }]`: chips colored by status; a running one (status set) is a button that goes to that session. |
@@ -104,7 +104,7 @@ The filter box matches every word against ids, groups, text, tasks, sessions and
 
 **Drafts dialog** (the `Drafts (N)` button): every draft by card, with ✎ (edit), ✕, `Send this card` per card and `Send all`.
 
-**Message dialog** (the **Message** button beside the manager; shown when the board has a `manager`): pick the task it is about (it starts on the task the board shows; **No task** for none) and write. **Send** runs `tell "for <task>: <text>"` (just the text with no task). On success the dialog closes; on an error it stays open with your text, so you can send again later.
+**Message dialog** (the **Message** button beside the manager; shown when the board has a `manager`): pick the task it is for (it starts on the task the board shows) and write. The manager files it as a new subtask of that task, so a task is required: **Send** stays off until one is picked. **Send** runs `tell "for <task>: <text>"`. One message per subtask. On success the dialog closes; on an error it stays open with your text, so you can send again later.
 
 ### Reader
 
