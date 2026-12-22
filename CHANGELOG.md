@@ -2,6 +2,17 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-22
+
+### Added
+- **Harness board, short links in Details:** a long Details text (CS-16's runs to ~500 lines) has a bar of short links under its title, in the reader and in the docked Details tab. **Go to:** Top, each report, Messages, History and Results. **Messages:** one link per message, by time and sender (`12-22 09:45 · answer`). A link scrolls its part to the top. Each part is its own text now, so a selection stays within one part; **Copy all** still copies everything. Other texts opened with **more** are unchanged. Test: `readerParts` in `board.test.mjs`.
+
+### Changed
+- **Harness board, wider reader:** the reader dialog (Details and **more**) takes 90% of the window's width instead of a fixed 900 px; its height is unchanged.
+
+### Fixed
+- **Harness board, scrolling under a dialog:** a wheel or trackpad scroll over the reader, Message, Drafts or Stats dialog also scrolled the board's column underneath. Each dialog's backdrop now stops wheel events, so only the dialog scrolls.
+
 ## 2026-12-08
 
 ### Changed

@@ -13,10 +13,10 @@
 // Each prints one JSON object. The format: README.md here; a working example: example/board.py.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup, ScrollHandle } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, openOverlay, notify, appHome, readTextFile, writeTextFile, shared, setShared, layout, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -46,6 +46,7 @@ export default class HarnessOverview extends View {
     this.edit = null; // {key, title, inReader}: the card whose answer box is open (inReader: in the reader, not on the card)
     this.reader = null; // {title, md, acts}: the text "more" opened; acts: its card's buttons (see readerActs)
     this.focus = cx.focus_handle(); // the page's own, so Esc reaches escape() (see render)
+    this.readerScroll = ScrollHandle.new(); // the reader's text, moved by its short links (jumpTo)
     this.showFyi = false;
     this.showClosed = false;
     this.showAll = {}; // column key -> true: render all its cards, not the first CAP (capped)
@@ -422,9 +423,43 @@ export default class HarnessOverview extends View {
         .when(Boolean(r.sid), (el) => el.child(this.btn(t, "rt-reload", "Refresh", (cx) => this.details(r.sid, cx), { tip: `Read ${r.sid}'s Details again` })))
         .child(this.btn(t, "rt-undock", "Undock", (cx) => this.undockReader(false, cx), { tip: "Back into the board's reader" }))
         .child(this.btn(t, "rt-close", "Close", (cx) => this.undockReader(true, cx), { tip: "Empty this tab and show the board" })))
-      .child(v_flex().id("rt-body").flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground)
-        .child(this.linkText("rt-md", r.md, true)))
+      .children(this.readerText(t, "rt", r))
       .when(Boolean(r.acts), (el) => el.child(this.readerFoot(t, r.acts)));
+  }
+
+  // The reader's text, and for Details its short links: one per part (the head, each report, Messages,
+  // each message, History, Results; see readerParts), above the text, each scrolling its part to the top.
+  // Each part is its own text, so a selection stays within one part; Copy all still copies the whole.
+  readerText(t, pre, r) {
+    if (r.partsOf !== r.md) { r.parts = readerParts(r.md); r.partsOf = r.md; } // Details arrive after "Reading…"
+    const parts = r.parts;
+    const body = v_flex().id(`${pre}-body`).flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground);
+    if (parts.length < 2) return [body.child(this.linkText(`${pre}-md`, r.md, true))];
+    const link = (p, i) => div().id(`${pre}-j-${i}`).flex_none().px(6).py(1).rounded(4).text_size(11.5)
+      .text_color(p.group === "message" ? t.foreground : t.accent).when(p.group === "message", (x) => x.bg(t.chrome))
+      .cursor_pointer().hover((x) => x.bg(t.hover)).tooltip(`Go to ${p.label}`)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.jumpTo(i, parts.length, cx); })
+      .child(p.label);
+    const row = (group, head) => {
+      const items = parts.map((p, i) => [p, i]).filter(([p]) => p.group === group);
+      return h_flex().flex_wrap().gap(4).items_center()
+        .when(Boolean(head), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(head)))
+        .children(items.map(([p, i]) => link(p, i)));
+    };
+    const hasMsgs = parts.some((p) => p.group === "message");
+    const nav = v_flex().id(`${pre}-nav`).flex_none().px(16).py(6).gap(4).border_b(1).border_color(t.border)
+      .child(row("section", "Go to:"))
+      .when(hasMsgs, (el) => el.child(row("message", "Messages:")));
+    return [nav, body.gap(14).track_scroll(this.readerScroll)
+      .children(parts.map((p, i) => div().id(`${pre}-p-${i}`).w_full().child(this.linkText(`${pre}-md-${i}`, p.md, true))))];
+  }
+
+  // Part `i` to the top of the reader: a scroll handle only reveals an item with the smallest move, so
+  // go to the end first; the way back up then stops with the part at the top.
+  jumpTo(i, n, cx) {
+    this.readerScroll.scroll_to_item(n - 1);
+    cx.notify();
+    cx.timer.after(30, (cx) => { this.readerScroll.scroll_to_item(i); cx.notify(); });
   }
 
   closeReader() {
@@ -455,7 +490,7 @@ export default class HarnessOverview extends View {
   readerDialog(t) {
     const r = this.reader;
     const close = (cx) => { this.closeReader(); cx.notify(); };
-    const panel = v_flex().id("reader").w(900).h(900).max_w_full().max_h_full().min_h(0).rounded(10).bg(t.popover ?? t.surface).border(1).border_color(t.border).shadow_lg()
+    const panel = v_flex().id("reader").w("90%").h(900).max_w_full().max_h_full().min_h(0).rounded(10).bg(t.popover ?? t.surface).border(1).border_color(t.border).shadow_lg()
       .on_click((_e, cx) => cx.stop_propagation())
       .child(h_flex().h(44).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(r.title || "Text"))
@@ -471,10 +506,11 @@ export default class HarnessOverview extends View {
         .when(hasNode(layout(), READER.child), (el) => el.child(this.btn(t, "rd-dock", "Dock", (cx) => this.dockReader(cx),
           { tip: "Read it in its own tab (Details), beside the terminals and the board" })))
         .child(this.btn(t, "rd-close-btn", "Close", (cx) => close(cx), { tip: "Close (Esc)" })))
-      .child(v_flex().id("rd-body").flex_1().min_h(0).px(24).py(16).overflow_y_scrollbar().text_size(14).text_color(t.foreground)
-        .child(this.linkText("rd-md", r.md, true)))
+      .children(this.readerText(t, "rd", r))
       .when(Boolean(r.acts), (el) => el.child(this.readerFoot(t, r.acts)));
-    return div().id("reader-backdrop").absolute().inset_0().flex().items_center().justify_center().p(32).bg("#00000099")
+    return div().id("reader-backdrop").absolute().inset_0()
+      // Wheel events otherwise also reach the board under the dialog and scroll its columns.
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation()).flex().items_center().justify_center().py(32).bg("#00000099")
       .on_click((_e, cx) => close(cx))
       .child(panel);
   }
@@ -810,7 +846,9 @@ export default class HarnessOverview extends View {
         .child(div().flex_1())
         .child(this.btn(t, "msg-cancel", "Cancel", (cx) => close(cx)))
         .child(this.btn(t, "msg-send", this.busy === "tell" ? "Sending…" : "Send", (cx) => send(cx), { primary: true, disabled: Boolean(this.busy) || !m.task, tip: m.task ? undefined : "Pick a task first" })));
-    return div().id("message-backdrop").absolute().inset_0().flex().items_center().justify_center().p(40).bg("#00000099")
+    return div().id("message-backdrop").absolute().inset_0()
+      // Wheel events otherwise also reach the board under the dialog and scroll its columns.
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation()).flex().items_center().justify_center().p(40).bg("#00000099")
       .on_click((_e, cx) => close(cx))
       .child(panel);
   }
@@ -865,7 +903,9 @@ export default class HarnessOverview extends View {
         .child(this.btn(t, "dd-close2", "Close", (cx) => { this.showDrafts = false; this.draftEdit = null; cx.notify(); }))
         .child(this.btn(t, "dd-send-all", this.busy === "send" ? "Sending…" : `Send all (${n})`, (cx) =>
           this.act("send", ["send"], cx, (r) => `Sent ${r.sent} note(s)`), { primary: true, disabled: Boolean(this.busy) || n === 0 })));
-    return div().id("drafts-backdrop").absolute().inset_0().flex().items_center().justify_center().p(40).bg("#00000099")
+    return div().id("drafts-backdrop").absolute().inset_0()
+      // Wheel events otherwise also reach the board under the dialog and scroll its columns.
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation()).flex().items_center().justify_center().p(40).bg("#00000099")
       .on_click((_e, cx) => { this.showDrafts = false; this.draftEdit = null; cx.notify(); })
       .child(panel);
   }
@@ -919,7 +959,9 @@ export default class HarnessOverview extends View {
           .child(h_flex().flex_none().px(8).py(4).items_center().border_t(1).border_color(t.border)
             .child(div().flex_1().text_size(12).font_semibold().text_color(t.foreground).child("Total"))
             .children(STAT_COLUMNS.map((c) => cell(`st-tot-${c.key}`, total[c.key], colors[c.key]))))));
-    return div().id("stats-backdrop").absolute().inset_0().flex().items_center().justify_center().p(40).bg("#00000099")
+    return div().id("stats-backdrop").absolute().inset_0()
+      // Wheel events otherwise also reach the board under the dialog and scroll its columns.
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation()).flex().items_center().justify_center().p(40).bg("#00000099")
       .on_click((_e, cx) => close(cx))
       .child(panel);
   }

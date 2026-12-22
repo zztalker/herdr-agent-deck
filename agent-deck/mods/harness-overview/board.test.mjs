@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -710,4 +710,63 @@ test("linkPress: a web link asks only on a ⌘-click (Ctrl-click off macOS), jud
   assert.equal(linkPress({ modifiers: cmd, at: 1000 }, 1200, false), false);
   assert.equal(linkPress({ modifiers: cmd, at: 1000 }, 4000, true), false, "an old release");
   assert.equal(linkPress(null, 1200, true), false, "no release seen");
+});
+
+// --- Details: parts and their short links (CS-16's Details run to ~500 lines) ---------------
+
+const DETAIL = [
+  "# CS-16 · read discussion",
+  "",
+  "- **State:** on-review",
+  "",
+  "## Report: CS-16-fn-sources.md",
+  "",
+  "# [CS-16] Where false negatives land",
+  "",
+  "## TL;DR",
+  "",
+  "```",
+  "## not a heading",
+  "```",
+  "",
+  "## Messages (newest first)",
+  "",
+  "**2026-12-22 09:45 UTC · answer**",
+  "",
+  "it is done",
+  "",
+  "---",
+  "",
+  "**2026-12-22 09:42 UTC · you**",
+  "",
+  "is it done?",
+  "",
+  "## History",
+  "",
+  "- [2026-11-27 16:01 UTC] created",
+  "",
+  "## Results",
+  "",
+  "- [CS-16-fn-sources.md](result:0)",
+].join("\n");
+
+test("Details split into parts: the head, each report, each message, history, results", () => {
+  const parts = readerParts(DETAIL);
+  assert.deepEqual(parts.map((p) => [p.label, p.group]), [
+    ["Top", "section"],
+    ["Report: CS-16-fn-sources.md", "section"],
+    ["Messages", "section"],
+    ["12-22 09:45 · answer", "message"],
+    ["12-22 09:42 · you", "message"],
+    ["History", "section"],
+    ["Results", "section"],
+  ]);
+  assert.equal(parts.map((p) => p.md).join("\n\n"), DETAIL.replace(/\n\n---\n\n/, "\n\n"), "nothing lost but the separators");
+  assert.ok(parts[1].md.includes("## not a heading"), "a heading in a code block stays in its part");
+  assert.ok(parts[3].md.startsWith("**2026-12-22 09:45 UTC · answer**") && parts[3].md.endsWith("it is done"));
+});
+
+test("a text with no Details sections stays one part, with no short links", () => {
+  assert.equal(readerParts("just a long answer\n\n## Notes\n\nx").length, 1);
+  assert.equal(readerParts("").length, 1);
 });

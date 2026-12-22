@@ -600,3 +600,33 @@ export function takeUndock(v, seen, now) {
   const u = v?.undock;
   return u && u.at !== seen && now - u.at < 10_000 ? u : null;
 }
+
+// --- Details: parts and their short links ---------------------------------------------------
+
+const PART_RE = /^## (Report: .+|Messages\b.*|History|Results)\s*$/;
+const MESSAGE_RE = /^\*\*(?:\d{4}-)?(\d\d-\d\d \d\d:\d\d)(?: UTC)? · ([^*]+)\*\*/;
+
+// A Details text (hboard `detail`) cut where the reader's short links jump to: the head (fields),
+// each `## Report: …`, `## Messages`, each message in it (`**<stamp> · <who>**`, the `---` between them
+// dropped), `## History` and `## Results`. [{label, group: "section" | "message", md}]. Headings inside
+// a code block don't count. Any other text is one part, and then the reader shows no links.
+export function readerParts(md) {
+  const parts = [{ label: "Top", group: "section", lines: [] }];
+  let fence = false, inMessages = false;
+  for (const line of (md ?? "").split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const sec = !fence && PART_RE.exec(line);
+    const msg = !fence && inMessages && MESSAGE_RE.exec(line);
+    if (sec) {
+      inMessages = sec[1].startsWith("Messages");
+      parts.push({ label: inMessages ? "Messages" : sec[1], group: "section", lines: [line] });
+    } else if (msg) {
+      const prev = parts[parts.length - 1].lines;
+      while (prev.length && /^(---|\s*)$/.test(prev[prev.length - 1])) prev.pop(); // the separator before it
+      parts.push({ label: `${msg[1]} · ${msg[2].trim()}`, group: "message", lines: [line] });
+    } else parts[parts.length - 1].lines.push(line);
+  }
+  if (parts.length === 1) return [{ label: "Top", group: "section", md: md ?? "" }];
+  const out = parts.map((p) => ({ label: p.label, group: p.group, md: p.lines.join("\n").replace(/^\n+|\n+$/g, "") }));
+  return out.filter((p, i) => i > 0 || p.md); // no empty head
+}
