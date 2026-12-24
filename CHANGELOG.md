@@ -2,6 +2,11 @@
 
 What changed in `agent-deck`, newest first. Dates are when it landed on `main`.
 
+## 2026-12-24
+
+### Added
+- **Harness board, sort by date:** a **Sort** button beside the Task drop-list cycles the order of cards in every column: the board's own order (as before), oldest first, newest first. The date is the card's newest message; a Blocked card goes by when it was blocked; cards without a date go last. The choice is remembered. Tests: `columns` with an order, `nextSort`, `cardDate` in `board.test.mjs`.
+
 ## 2026-12-22
 
 ### Added

@@ -16,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Popup, ScrollHandle } from "gpui-base";
 import { platform } from "process";
 import { exec, run, agents, theme, props, closeOverlay, openOverlay, notify, appHome, readTextFile, writeTextFile, shared, setShared, layout, checking, nextCommand, window as win } from "herdr";
-import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
+import { CONFIG_PATH, parseConfig, shellArgs, plain, columns, matches, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, MENU_ROW, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, SORTS, nextSort, errorToast, boardMode, withOpen, openPlan, preview, capped, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
 import { formatText } from "./format.js";
 
 const MAC = platform === "macos"; // ⌘C on macOS, Ctrl+C elsewhere
@@ -58,6 +58,10 @@ export default class HarnessOverview extends View {
     // null: every task; NO_TASK: cards with none; else that task. The last pick is remembered.
     this.taskFilter = null;
     try { this.taskFilter = JSON.parse(localStorage.getItem("taskFilter") ?? "null"); } catch {}
+    // The Sort button: null (the board's order), "oldest" or "newest" first in each column. This page only.
+    this.sort = null;
+    try { this.sort = JSON.parse(localStorage.getItem("sort") ?? "null"); } catch {}
+    if (!SORTS.some((x) => x.key === this.sort)) this.sort = null;
     this.taskMenu = false;
     this.showDrafts = false; // the Drafts dialog
     this.showStats = false; // the Harness view: subtasks per task
@@ -756,6 +760,16 @@ export default class HarnessOverview extends View {
       .when(last < 0 && batchBtns.length > 0, (el) => el.child(h_flex().gap(6).items_center().child(div().flex_1()).children(batchBtns)));
   }
 
+  // Sort: the board's order → oldest first → newest first, in every column; remembered on this computer.
+  sortButton(t) {
+    const cur = SORTS.find((x) => x.key === this.sort) ?? SORTS[0];
+    return this.btn(t, "sort", cur.label, (cx) => {
+      this.sort = nextSort(this.sort);
+      try { localStorage.setItem("sort", JSON.stringify(this.sort)); } catch {}
+      cx.notify();
+    }, { primary: this.sort !== null, tip: cur.tip });
+  }
+
   // A column's cards, the first CAP unless you asked for all, then a "Show all (N more)" button.
   cards(t, key, list, render) {
     const { shown, hidden } = capped(list, this.showAll[key]);
@@ -991,7 +1005,7 @@ export default class HarnessOverview extends View {
     const d = this.config === null ? null : this.data; // no config: no stale board either
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
     const keep = (x) => keepTask(this.taskFilter, x) && matches(words, x);
-    const c = columns(d ?? {}, keep);
+    const c = columns(d ?? {}, keep, this.sort);
     this.view = d;
     const known = knownSessions(d);
     const blockedHere = c.blocked.filter((b) => keepTask(this.taskFilter, b) && matches(words, { ...b, tasks: [b.task], sessions: [b] }));
@@ -1012,6 +1026,7 @@ export default class HarnessOverview extends View {
         .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
       .when(Boolean(d), (el) => el.child(this.taskPicker(t, d)))
+      .when(Boolean(d), (el) => el.child(this.sortButton(t)))
       .child(div().flex_1())
       .when(Boolean(d), (el) => el.child(this.btn(t, "stats-btn", "Harness", (cx) => { this.showStats = true; this.taskMenu = false; cx.notify(); },
         { tip: "Subtasks per task: for you, on review, in progress, blocked, done" })))

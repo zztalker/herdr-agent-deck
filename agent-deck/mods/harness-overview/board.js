@@ -36,8 +36,47 @@ const NEEDS = ["Urgent", "Decide"];
 const REVIEWS = ["Ready to merge", "On review"];
 const TASK_ORDER = { "Waiting on you": 0, Active: 1 };
 
-// What each column of the view shows; keep(x) filters cards (items, tasks, batches).
-export function columns(data, keep = () => true) {
+// --- sort by date -----------------------------------------------------------------------
+
+// The Sort button cycles these; null keeps the board's own order (by type, then as the script lists them).
+export const SORTS = [
+  { key: null, label: "Sort: board", tip: "Cards in the board's order: by type (urgent before decisions…). Press: oldest first" },
+  { key: "oldest", label: "Sort: oldest first", tip: "Each column oldest first, by its newest message (a blocked card: when it was blocked). Press: newest first" },
+  { key: "newest", label: "Sort: newest first", tip: "Each column newest first. Press: the board's order" },
+];
+export function nextSort(key) {
+  const i = SORTS.findIndex((s) => s.key === key);
+  return i < 0 ? "oldest" : SORTS[(i + 1) % SORTS.length].key;
+}
+
+// A card's date as "YYYY-MM-DD HH:MM" (UTC), whatever field carries it: a card's `since` (ISO), a subtask
+// row's `updated` ("… UTC"), a blocked row's `block.since`, a thread's `sent` ("ID @ ISO"). "" when none.
+export function cardDate(x) {
+  const raw = (x?.column === "Blocked" && x.block?.since) || x?.since || x?.updated || x?.block?.since
+    || (typeof x?.sent === "string" ? x.sent.split(" @ ")[1] : "") || "";
+  const m = String(raw).match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+  return m ? `${m[1]} ${m[2]}` : "";
+}
+
+// Sorted copy (stable: equal dates keep their order); undated cards go last either way.
+export function sortByDate(list, order) {
+  if (order !== "oldest" && order !== "newest") return list;
+  const sign = order === "oldest" ? 1 : -1;
+  return [...list].sort((a, b) => {
+    const da = cardDate(a), db = cardDate(b);
+    if (!da || !db) return (da ? 0 : 1) - (db ? 0 : 1);
+    return sign * da.localeCompare(db);
+  });
+}
+
+// What each column of the view shows; keep(x) filters cards (items, tasks, batches); order: a SORTS key.
+export function columns(data, keep = () => true, order = null) {
+  const c = boardColumns(data, keep);
+  for (const k of ["needs", "asked", "reviews", "fyi", "tasks", "parked", "closed", "answered", "waiting"]) c[k] = sortByDate(c[k], order);
+  return c;
+}
+
+function boardColumns(data, keep) {
   const sections = data?.sections ?? [];
   const items = (cols) => cols.flatMap((c) => sections.filter((s) => s.column === c).flatMap((s) => s.items)).filter(keep);
   const tasks = (data?.tasks ?? []).filter((t) => t.column in TASK_ORDER).filter(keep)

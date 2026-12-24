@@ -1,7 +1,7 @@
 // node --test board.test.mjs  (from this folder)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
+import { parseConfig, shellArgs, plain, columns, matches, CONFIG_PATH, linkify, cutMarkdown, taskOptions, keepTask, NO_TASK, draftGroups, shortTitle, knownSessions, taskKey, taskLabel, sessionKey, notesFor, threadOf, threadMarkdown, memo, cardTitle, entryTitle, repairCut, dueRefresh, escapeStep, messageText, messageTask, ackKey, splitAcks, keepAcks, entryPreview, menuHeight, blockArgs, blockLine, subtaskId, resultIndex, detailMarkdown, folded, okPress, sendArgs, closeArgs, statsTable, STAT_COLUMNS, SORTS, nextSort, cardDate, errorToast, boardMode, withOpen, openPlan, DOCK, preview, capped, CAP, dockedText, hasNode, takeUndock, READER, linkMenu, linkPress, detailActs, readerParts } from "./board.js";
 
 // --- config ----------------------------------------------------------------------------
 
@@ -87,6 +87,46 @@ test("a Needs-you or Reviews card waiting on the harness (asked, or OK sent) mov
   assert.deepEqual(c.reviews.map((i) => i.id), ["M1", "R2"]);
   assert.deepEqual(c.asked.map((i) => i.id), ["U2", "D3", "D4", "R1"], "Needs you first, then Reviews");
   assert.deepEqual(columns(data, (x) => x.id === "D3").asked.map((i) => i.id), ["D3"], "the filter applies");
+});
+
+test("sort by date: each column oldest first or newest first; the board's own order by default", () => {
+  const data = {
+    sections: [
+      { column: "Urgent", items: [item("Urgent", "U1", { since: "2026-12-10T09:00:00+00:00" })] },
+      { column: "Decide", items: [item("Decide", "D1", { since: "2026-12-01T09:00:00+00:00" }), item("Decide", "D2", { since: null })] },
+      { column: "On review", items: [item("On review", "R1", { since: "2026-12-05T09:00:00+00:00", question: "waiting" }),
+        item("On review", "R2", { since: "2026-11-30T09:00:00+00:00", question: "waiting" })] },
+      { column: "FYI", items: [item("FYI", "F1", { since: "2026-12-03T09:00:00+00:00" }), item("FYI", "F2", { since: "2026-12-02T09:00:00+00:00" })] },
+    ],
+    tasks: [
+      { task: "a", id: "A-1", column: "Waiting on you", updated: "2026-12-20 10:00 UTC" },
+      { task: "a", id: "A-2", column: "Active", updated: "2026-11-24 13:48 UTC" },
+      { task: "a", id: "A-3", column: "Blocked", updated: "2026-12-22 10:00 UTC", block: { since: "2026-12-01 13:38 UTC" } },
+      { task: "a", id: "A-4", column: "Blocked", updated: "2026-11-01 10:00 UTC", block: { since: "2026-12-02 13:38 UTC" } },
+      { task: "a", id: "A-5", column: "Closed", updated: "2026-12-04 11:26 UTC" },
+      { task: "a", id: "A-6", column: "Closed", updated: "2026-12-22 10:14 UTC" },
+    ],
+  };
+  const ids = (c) => Object.fromEntries(["needs", "asked", "fyi", "tasks", "parked", "closed"].map((k) => [k, c[k].map((x) => x.id)]));
+  assert.deepEqual(ids(columns(data)), { needs: ["U1", "D1", "D2"], asked: ["R1", "R2"], fyi: ["F1", "F2"], tasks: ["A-1", "A-2"],
+    parked: ["A-3", "A-4"], closed: ["A-6", "A-5"] }, "no sort: as before");
+  assert.deepEqual(ids(columns(data, undefined, "oldest")), { needs: ["D1", "U1", "D2"], asked: ["R2", "R1"], fyi: ["F2", "F1"],
+    tasks: ["A-2", "A-1"], parked: ["A-3", "A-4"], closed: ["A-5", "A-6"] }, "undated last; a blocked card by when it was blocked");
+  assert.deepEqual(ids(columns(data, undefined, "newest")), { needs: ["U1", "D1", "D2"], asked: ["R1", "R2"], fyi: ["F1", "F2"],
+    tasks: ["A-1", "A-2"], parked: ["A-4", "A-3"], closed: ["A-6", "A-5"] }, "undated last either way");
+});
+
+test("sort button: board order, oldest first, newest first, round again; the date is comparable across fields", () => {
+  assert.deepEqual(SORTS.map((s) => s.key), [null, "oldest", "newest"]);
+  assert.equal(nextSort(null), "oldest");
+  assert.equal(nextSort("oldest"), "newest");
+  assert.equal(nextSort("newest"), null);
+  assert.equal(nextSort("bogus"), "oldest", "an unknown saved value starts over");
+  assert.equal(cardDate({ since: "2026-12-01T09:05:00+00:00" }), "2026-12-01 09:05");
+  assert.equal(cardDate({ updated: "2026-12-01 09:05 UTC" }), "2026-12-01 09:05");
+  assert.equal(cardDate({ updated: "2026-12-22 10:00 UTC", block: { since: "2026-12-01 13:38 UTC" }, column: "Blocked" }), "2026-12-01 13:38");
+  assert.equal(cardDate({ sent: "CS-1 @ 2026-11-26T12:30:00+00:00" }), "2026-11-26 12:30");
+  assert.equal(cardDate({}), "");
 });
 
 test("in progress: tasks waiting on you first, closed ones left out; blocked sessions kept", () => {
